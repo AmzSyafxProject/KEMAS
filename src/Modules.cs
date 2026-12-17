@@ -160,9 +160,12 @@ namespace Kemas
             }
             BuildSidebar();
             DecoratePageHeaders();
-            // landing-page radios live hidden in the sidebar so the nav group stays exclusive
-            foreach (var h in new[] { "NavHubPerf", "NavHubStore", "NavHubPriv", "NavHubUtil", "NavTimeline", "NavOrg", "NavEmpty", "NavResidual", "NavDownloads", "NavRam", "NavProfiles", "NavBattery" })
-            { var r = E<RadioButton>(h); r.Visibility = Visibility.Collapsed; E<StackPanel>("NavStack").Children.Add(r); }
+            // Keep any intentionally non-sidebar module in the same visual radio group.
+            foreach (var entry in Mods)
+            {
+                var r = E<RadioButton>("Nav" + entry[0]);
+                if (r.Parent == null) { r.Visibility = Visibility.Collapsed; E<StackPanel>("NavStack").Children.Add(r); }
+            }
         }
 
         void RefreshModuleTexts()

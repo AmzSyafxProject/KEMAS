@@ -15,7 +15,8 @@ Do not publish or merge until Windows runtime tests pass. Keep existing Store id
 - Test cancel during scan/clean/Windows tool, locked/reparse folders, partial result accounting, and scheduled cleaning.
 - Implemented: write-ahead Organizer journal and retriable partial Undo; atomic settings/history replacement; scheduled clean skips if foreground instance owns the mutex; Game Mode rollback attempts. Windows runtime verification remains required.
 - Validate recovery after abrupt exit, destination conflicts, journal write failure, power-plan rollback, and scheduled job overlap.
-- Redesign information architecture: Home, Clean, Performance, Storage, Applications, System Tools, Settings. Search functions in both languages, responsive WPF layout at different DPI/scales, themes and reduced motion.
+- Implemented first visual/navigation redesign: Home, Clean, Performance, Storage, Applications, System Tools, Settings and About. All registered module routes mapped, bilingual search terms, compact sidebar menus, flatter global palette, responsive dashboard and Game Mode.
+- Remaining UI work: visual runtime verification of every page, dialogues, popup layouts, keyboard focus and DPI/scale matrix.
 - Review update workflow, manifests, executable metadata, MSIX package version, docs, build and distribution.
 
 No runtime test results are claimed in this branch.

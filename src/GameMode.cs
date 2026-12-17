@@ -62,17 +62,19 @@ namespace Kemas
 
             // ---------------- the arena: dark panel, speed lines, dial, status and the Boost switch
             var arena = new Border { CornerRadius = new CornerRadius(22), ClipToBounds = true, Margin = new Thickness(0, 0, 0, 16), MinHeight = 270 };
-            arena.Background = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1),
-                GradientStops = { new GradientStop(Col("#0A1022"), 0), new GradientStop(Col("#101C44"), 0.6), new GradientStop(Col("#1B3A9E"), 1) } };
+            arena.SetResourceReference(Border.BackgroundProperty, "CardBrush");
+            arena.SetResourceReference(Border.BorderBrushProperty, "LineBrush"); arena.BorderThickness = new Thickness(1);
             var root = new Grid();
             arena.Child = root;
             root.Children.Add(new Rectangle { IsHitTestVisible = false, Fill = new RadialGradientBrush { Center = new Point(0.25, 0.8), GradientOrigin = new Point(0.25, 0.8), RadiusX = 0.6, RadiusY = 0.9,
                 GradientStops = { new GradientStop(A("#2F6BF0", 0x40), 0), new GradientStop(A("#2F6BF0", 0), 1) } } });
-            root.Children.Add(SpeedLines(boosted));
+            // Keep the meter legible without a decorative continuous animation.
 
             var row = new Grid { Margin = new Thickness(28, 22, 28, 22) };
             row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             row.ColumnDefinitions.Add(new ColumnDefinition());
+            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.Children.Add(row);
 
             // dial
@@ -106,25 +108,34 @@ namespace Kemas
             dial.Children.Add(needle);
             var val = new TextBlock { Text = "-", FontSize = 44, FontWeight = FontWeights.Bold, Foreground = Fg(), Width = 160, TextAlignment = TextAlignment.Center };
             Canvas.SetLeft(val, DCX - 80); Canvas.SetTop(val, DCY - 74); dial.Children.Add(val);
-            var cap = new TextBlock { Text = Tx("CPU LOAD", "BEBAN CPU"), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Col("#9FB0D0")), Width = 160, TextAlignment = TextAlignment.Center };
+            var cap = new TextBlock { Text = Tx("CPU LOAD", "BEBAN CPU"), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = (Brush)W.FindResource("MutedBrush"), Width = 160, TextAlignment = TextAlignment.Center };
             Canvas.SetLeft(cap, DCX - 80); Canvas.SetTop(cap, DCY - 16); dial.Children.Add(cap);
-            row.Children.Add(new Viewbox { Child = dial, MaxWidth = DW, StretchDirection = StretchDirection.DownOnly, VerticalAlignment = VerticalAlignment.Center });
+            var gaugeBox = new Viewbox { Child = dial, MaxWidth = DW, StretchDirection = StretchDirection.DownOnly, VerticalAlignment = VerticalAlignment.Center }; row.Children.Add(gaugeBox);
 
             // status column
             var side = new StackPanel { Margin = new Thickness(32, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
             Grid.SetColumn(side, 1); row.Children.Add(side);
+            row.SizeChanged += (sender, args) =>
+            {
+                bool narrow = args.NewSize.Width < 690;
+                row.ColumnDefinitions[0].Width = narrow ? new GridLength(1, GridUnitType.Star) : GridLength.Auto;
+                row.ColumnDefinitions[1].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+                Grid.SetColumnSpan(gaugeBox, narrow ? 2 : 1);
+                Grid.SetColumn(side, narrow ? 0 : 1); Grid.SetColumnSpan(side, narrow ? 2 : 1); Grid.SetRow(side, narrow ? 1 : 0);
+                side.Margin = narrow ? new Thickness(0, 16, 0, 0) : new Thickness(20, 0, 0, 0);
+            };
             var chip = new Border { CornerRadius = new CornerRadius(13), Padding = new Thickness(12, 4, 14, 5), HorizontalAlignment = HorizontalAlignment.Left,
                 Background = new SolidColorBrush(A(boosted ? "#22B573" : "#3478F6", 0x26)), BorderBrush = new SolidColorBrush(A(boosted ? "#22B573" : "#7FB0FF", 0x77)), BorderThickness = new Thickness(1) };
             var chipSp = new StackPanel { Orientation = Orientation.Horizontal };
             var cdot = new Ellipse { Width = 7, Height = 7, Fill = new SolidColorBrush(Col(boosted ? "#34D399" : "#7FB0FF")), VerticalAlignment = VerticalAlignment.Center };
-            if (!S.ReducedMotion && boosted) cdot.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1, 0.3, TimeSpan.FromSeconds(0.8)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+            // Status remains steady instead of using a perpetual pulse.
             chipSp.Children.Add(cdot);
-            chipSp.Children.Add(new TextBlock { Text = boosted ? Tx("BOOST ON", "BOOST HIDUP") : Tx("STANDARD", "BIASA"), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Col(boosted ? "#A7F3D0" : "#CFE0FF")), Margin = new Thickness(8, 0, 0, 0) });
+            chipSp.Children.Add(new TextBlock { Text = boosted ? Tx("BOOST ON", "BOOST HIDUP") : Tx("STANDARD", "BIASA"), FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = (Brush)W.FindResource(boosted ? "GoodBrush" : "AccentTextBrush"), Margin = new Thickness(8, 0, 0, 0) });
             chip.Child = chipSp; side.Children.Add(chip);
             side.Children.Add(new TextBlock { Text = boosted ? Tx("Ready to play", "Sedia untuk bermain") : Tx("Boost your PC for games", "Boost PC anda untuk permainan"), FontSize = 26, FontWeight = FontWeights.SemiBold, Foreground = Fg(), Margin = new Thickness(0, 12, 0, 4), TextWrapping = TextWrapping.Wrap });
             side.Children.Add(new TextBlock { Text = boosted ? Tx("Fastest power plan and Windows Game Mode are on. Turn Boost off to go back to your usual plan.", "Pelan kuasa terpantas dan Mod Permainan Windows hidup. Matikan Boost untuk kembali ke pelan biasa.")
                                                              : Tx("One switch: fastest power plan and Windows Game Mode. Nothing is closed for you.", "Satu suis: pelan kuasa terpantas dan Mod Permainan Windows. Tiada apps ditutup untuk anda."),
-                FontSize = 14, Foreground = new SolidColorBrush(Col("#9FB0D0")), TextWrapping = TextWrapping.Wrap, MaxWidth = 460, HorizontalAlignment = HorizontalAlignment.Left });
+                FontSize = 14, Foreground = (Brush)W.FindResource("MutedBrush"), TextWrapping = TextWrapping.Wrap, MaxWidth = 460, HorizontalAlignment = HorizontalAlignment.Left });
 
             // live meters
             var meters = new Grid { Margin = new Thickness(0, 18, 0, 0), MaxWidth = 460, HorizontalAlignment = HorizontalAlignment.Left };
@@ -229,7 +240,7 @@ namespace Kemas
             var b = new Border { CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Ink(0x0D)), BorderBrush = new SolidColorBrush(Ink(0x1A)), BorderThickness = new Thickness(1), Padding = new Thickness(14, 10, 14, 12) };
             var sp = new StackPanel();
             var top = new Grid();
-            top.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Col("#9FB0D0")) });
+            top.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = (Brush)W.FindResource("MutedBrush") });
             value = new TextBlock { Text = "-", FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Fg(), HorizontalAlignment = HorizontalAlignment.Right };
             top.Children.Add(value); sp.Children.Add(top);
             var track = new Border { Height = 6, CornerRadius = new CornerRadius(3), Background = new SolidColorBrush(Ink(0x1A)), Margin = new Thickness(0, 10, 0, 0), Width = 160, HorizontalAlignment = HorizontalAlignment.Left };
@@ -241,7 +252,7 @@ namespace Kemas
         {
             var b = new Border { CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(Ink(0x0D)), BorderBrush = new SolidColorBrush(Ink(0x1A)), BorderThickness = new Thickness(1), Padding = new Thickness(14, 10, 14, 12) };
             var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Col("#9FB0D0")) });
+            sp.Children.Add(new TextBlock { Text = label, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = (Brush)W.FindResource("MutedBrush") });
             var r = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 6, 0, 0) };
             r.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = new SolidColorBrush(Col(dotHex)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
             r.Children.Add(new TextBlock { Text = value, FontSize = 15, FontWeight = FontWeights.SemiBold, Foreground = Fg(), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 170 });
