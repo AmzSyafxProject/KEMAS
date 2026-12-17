@@ -56,7 +56,8 @@ namespace Kemas
             {
                 // already running: bring the existing window forward (unless we are a fresh update restarting)
                 if (!has("--updated") && !has("--elevated")) { showSignal.Set(); return 0; }
-                for (int i = 0; i < 40 && !created; i++) { Thread.Sleep(150); try { created = mutex.WaitOne(0); } catch (AbandonedMutexException) { created = true; } }
+                for (int i = 0; i < 80 && !created; i++) { Thread.Sleep(150); try { created = mutex.WaitOne(0); } catch (AbandonedMutexException) { created = true; } }
+                if (!created) { showSignal.Set(); mutex.Dispose(); mutex = null; return 1; }
             }
 
             Installer.CleanupOldFiles();
@@ -86,7 +87,8 @@ namespace Kemas
             }
 
             if (has("--updated")) { Settings.Current.InstallOffered = true; JustUpdated = true; }
-            main.W.ContentRendered += (s, e) => { if (splash != null) splash.Close(); };
+            string restorePage = has("--elevated") ? args.FirstOrDefault(a => a.StartsWith("--page=", StringComparison.OrdinalIgnoreCase)) : null;
+            main.W.ContentRendered += (s, e) => { if (splash != null) splash.Close(); if (restorePage != null) { main.RestorePage(restorePage.Substring(7)); restorePage = null; } };
 
             var listener = new Thread(() =>
             {

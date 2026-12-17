@@ -72,12 +72,10 @@ namespace Kemas
                 mid.Children.Add(cb); mid.Children.Add(desc);
                 if (lockedRow)
                 {
-                    var ab = new Button { Content = L.T("admin_run_btn"), Margin = new Thickness(30, 6, 0, 0), Padding = new Thickness(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Left, FontSize = 14 };
+                    var ab = new Button { Content = L.T(AppInfo.IsStore ? "admin_store_btn" : "admin_run_btn"), Margin = new Thickness(30, 6, 0, 0), Padding = new Thickness(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Left, FontSize = 14 };
                     ab.Click += (s2, e2) =>
                     {
-                        if (MessageBox.Show(L.T("admin_run_q"), "KEMAS", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-                        if (Cleaner.RelaunchAsAdmin()) Application.Current.Shutdown();
-                        else MessageBox.Show(L.T("admin_run_fail"), "KEMAS", MessageBoxButton.OK, MessageBoxImage.Information);
+                        RequestAdminRestart();
                     };
                     mid.Children.Add(ab);
                 }
@@ -818,7 +816,7 @@ namespace Kemas
                     {
                         string detail = tt.IsDns ? L.T("refreshed") : string.Format(L.T("freed_x"), Fmt.Size(rr.Freed));
                         if (rr.State == ItemState.Skipped) detail = L.T("skipped");
-                        SetOvItem(tt.Key, rr.State == ItemState.Done && rr.Locked > 0 ? ItemState.Done : rr.State, detail);
+                        SetOvItem(tt.Key, rr.State, detail);
                         OvProgress(k * 100.0 / total);
                         TB("EngFound").Text = Fmt.Size(soFar);
                         SetTargetSize(tt);

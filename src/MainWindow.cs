@@ -728,6 +728,27 @@ namespace Kemas
                 crumbCat.Text = c == null || landing ? "KEMAS" : Tx(c.En, c.Ms);
             }
         }
+        public void RestorePage(string page)
+        {
+            if (string.IsNullOrEmpty(page) || !page.All(char.IsLetterOrDigit)) return;
+            var nav = E<RadioButton>("Nav" + page);
+            if (nav != null) nav.IsChecked = true;
+        }
+
+        void RequestAdminRestart()
+        {
+            if (busy) { Toast(L.T("please_wait"), "E916"); return; }
+            if (AppInfo.IsStore)
+            {
+                MessageBox.Show(L.T("admin_store_limited"), "KEMAS", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (MessageBox.Show(L.T("admin_run_q"), "KEMAS", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            SaveNow();
+            if (Cleaner.RelaunchAsAdmin(currentPage.Substring(4), App.Portable)) { QuitRequested = true; W.Close(); }
+            else MessageBox.Show(L.T("admin_run_fail"), "KEMAS", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+
         void ShowPage(string nav)
         {
             string page = "Page" + nav.Substring(3);

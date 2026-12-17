@@ -469,18 +469,19 @@ namespace Kemas
                 if ((di.Attributes & FileAttributes.ReparsePoint) != 0) { di.Delete(); return; }   // remove the link, never follow it
                 foreach (var f in di.GetFiles())
                 {
+                    if (Cancel) return;
                     if (TooRecent(f, isTemp)) { continue; }
                     DeleteFile(f, isTemp);
                 }
-                foreach (var d in di.GetDirectories()) RemoveTree(d, isTemp);
-                if (di.GetFileSystemInfos().Length == 0) di.Delete();
+                foreach (var d in di.GetDirectories()) { if (Cancel) return; RemoveTree(d, isTemp); }
+                if (!Cancel && di.GetFileSystemInfos().Length == 0) di.Delete();
             }
-            catch { }
+            catch { locked++; }
         }
 
         void DeleteFile(FileInfo f, bool isTemp)
         {
-            if (IsProtectedFile(f.FullName)) return;
+            if (Cancel || IsProtectedFile(f.FullName)) return;
             try { f.Attributes = FileAttributes.Normal; f.Delete(); return; }
             catch { }
             // in use right now: for temp files older than a day, let Windows remove them during the next restart
@@ -500,6 +501,8 @@ namespace Kemas
             if (!di.Exists) return false;
             try
             {
+                for (var parent = di; parent != null; parent = parent.Parent)
+                    if ((parent.Attributes & FileAttributes.ReparsePoint) != 0) return false;
                 foreach (var f in di.GetFiles())
                 {
                     if (Cancel) return true;
@@ -507,27 +510,29 @@ namespace Kemas
                     DeleteFile(f, isTemp);
                 }
             }
-            catch { }
-            try { foreach (var d in di.GetDirectories()) RemoveTree(d, isTemp); } catch { }
+            catch { locked++; return false; }
+            try { foreach (var d in di.GetDirectories()) { if (Cancel) break; RemoveTree(d, isTemp); } } catch { locked++; return false; }
             return true;
         }
 
         static readonly HashSet<string> AdminOnly = new HashSet<string> { "wintemp", "prefetch", "delivery", "logs", "winupdate", "dumps", "winsxs", "winold" };
-        public static bool StoreLocked(string key) { return AppInfo.IsStore && AdminOnly.Contains(key) && !IsAdmin(); }
-        public static bool RelaunchAsAdmin()
+        public static bool StoreLocked(string key) { return AdminOnly.Contains(key) && !IsAdmin(); }
+        public static bool RelaunchAsAdmin(string page, bool portable)
         {
             try
             {
-                var psi = new System.Diagnostics.ProcessStartInfo(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName) { UseShellExecute = true, Verb = "runas", Arguments = "--elevated" };
-                System.Diagnostics.Process.Start(psi);
-                return true;
+                if (AppInfo.IsStore) return false;
+                string args = "--elevated" + (portable ? " --portable" : "");
+                if (!string.IsNullOrEmpty(page) && page.All(char.IsLetterOrDigit)) args += " --page=" + page;
+                var psi = new System.Diagnostics.ProcessStartInfo(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName) { UseShellExecute = true, Verb = "runas", Arguments = args };
+                using (var child = System.Diagnostics.Process.Start(psi)) return child != null;
             }
             catch { return false; }
         }
         static bool IsAdmin()
         {
             try { using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator); }
-            catch { return true; }
+            catch { return false; }
         }
 
         public CleanResult Clean(CleanTarget t)
@@ -536,6 +541,7 @@ namespace Kemas
             // the Microsoft Store edition runs without administrator rights, so system-wide items are skipped there (the installer/portable edition cleans them)
             if (StoreLocked(t.Key)) { r.State = ItemState.Skipped; r.Notes.Add("note_admin_needed"); return r; }
             locked = 0; scheduled = 0; toolCancel = Cancel;
+            if (Cancel) { r.State = ItemState.Skipped; r.Notes.Add("note_stopped"); return r; }
             RefreshProtected();
             if (t.Guard != null)
             {
@@ -545,17 +551,29 @@ namespace Kemas
             long before = Measure(t);
             long driveBefore = t.MeasureByDrive ? FreeSpace() : 0;
             bool isTemp = t.Key == "usertemp" || t.Key == "wintemp";
-            foreach (var step in new[] { t.Before, t.Custom })
+            bool startedBefore = false;
+            try
             {
-                if (step == null) continue;
-                try { step(); }
-                catch (CleanException ce) { r.State = ItemState.Partial; r.Notes.Add(ce.Message); }
-                catch (Exception ex) { r.State = ItemState.Partial; r.Notes.Add(Friendly(ex)); }
+                foreach (var step in new[] { t.Before, t.Custom })
+                {
+                    if (Cancel) break;
+                    if (step == null) continue;
+                    if (step == t.Before) startedBefore = true;
+                    try { step(); }
+                    catch (CleanException ce) { r.State = ItemState.Partial; r.Notes.Add(ce.Message); }
+                    catch (Exception ex) { r.State = ItemState.Partial; r.Notes.Add(Friendly(ex)); }
+                }
+                if (!Cancel && t.Folders != null && !t.NoFolderClear) foreach (var p in t.Folders()) { if (Cancel) break; if (Directory.Exists(p) && !ClearFolder(p, isTemp)) { r.State = ItemState.Partial; r.Notes.Add("note_folder_skipped"); } }
+                if (!Cancel && t.Files != null) foreach (var f in t.Files()) { if (Cancel) break; if (IsProtectedFile(f.FullName)) continue; try { f.Delete(); } catch { locked++; } }
             }
-            if (t.Folders != null && !t.NoFolderClear) foreach (var p in t.Folders()) ClearFolder(p, isTemp);
-            if (t.Files != null) foreach (var f in t.Files()) { if (IsProtectedFile(f.FullName)) continue; try { f.Delete(); } catch { locked++; } }
-            if (t.After != null) { try { t.After(); } catch (Exception ex) { r.Notes.Add(Friendly(ex)); } }
-            t.Size = Measure(t);
+            finally
+            {
+                if (t.After != null && (startedBefore || t.Before == null && !Cancel)) { try { t.After(); } catch (Exception ex) { r.State = ItemState.Partial; r.Notes.Add(Friendly(ex)); } }
+            }
+            // A cancelled measurement returns zero; never interpret that as deleted bytes.
+            t.Size = new Cleaner { SkipRecentTemp = SkipRecentTemp }.Measure(t);
+            if (Cancel) { r.State = ItemState.Partial; r.Notes.Add("note_interrupted"); }
+            if (locked > 0 || scheduled > 0) r.State = ItemState.Partial;
             r.Freed = Math.Max(0, before - t.Size);
             if (t.MeasureByDrive) { r.Freed = Math.Max(0, FreeSpace() - driveBefore); t.Size = 0; }
             r.Locked = locked;

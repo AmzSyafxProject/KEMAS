@@ -411,6 +411,10 @@ namespace Kemas
             A("err_recycle", "Windows could not empty the Recycle Bin", "Windows tidak dapat mengosongkan Tong Kitar Semula");
             A("err_dism", "Windows DISM did not finish (another update may be running)", "DISM Windows tidak selesai (mungkin kemas kini lain sedang berjalan)");
             A("err_winold", "Some Windows.old files could not be removed", "Sebahagian fail Windows.old tidak dapat dibuang");
+            A("admin_store_btn", "Why administrator access is limited", "Kenapa akses pentadbir terhad");
+            A("admin_store_limited", "This Microsoft Store edition cannot request administrator elevation with its current package permissions. You can continue using the available features. Administrator-only tools require the standalone KEMAS edition.", "Edisi Microsoft Store ini tidak boleh meminta akses pentadbir dengan kebenaran pakej semasa. Anda masih boleh menggunakan fungsi yang tersedia. Alatan pentadbir memerlukan edisi KEMAS standalone.");
+            A("note_interrupted", "cleaning was interrupted; some files may remain", "pembersihan dihentikan; sebahagian fail mungkin masih ada");
+            A("note_folder_skipped", "folder could not be safely cleaned", "folder tidak dapat dibersihkan dengan selamat");
             A("admin_run_btn", "Yes, run as administrator", "Ya, jalankan sebagai pentadbir");
             A("admin_run_q", "This item needs administrator rights. Restart KEMAS as administrator to clean it?", "Item ini perlu hak pentadbir. Mulakan semula KEMAS sebagai pentadbir untuk membersihkannya?");
             A("admin_run_fail", "Windows did not allow KEMAS to run as administrator here. The installer edition on the KEMAS website can clean this item.", "Windows tidak membenarkan KEMAS dijalankan sebagai pentadbir di sini. Edisi pemasang di laman web KEMAS boleh membersihkan item ini.");

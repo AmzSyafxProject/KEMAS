@@ -51,6 +51,11 @@ class T {
     { var d=CleanTargetsDefaults(); Check(!d.Contains("prefetch") && !d.Contains("recycle") && d.Contains("usertemp"), "prefetch+recycle off by default"); Check(!new Settings().TrimRamOnSmart, "RAM trim off by default"); }
     Check(Memory.IsShell("explorer") && Memory.IsShell("Explorer.exe") && Memory.IsShell("dwm") && !Memory.IsShell("notepad") && Memory.Kill("explorer")==0, "explorer is never trimmed or ended");
     Check(!c.ClearFolder("/",false) && !c.ClearFolder(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),false), "refuses to clear protected roots");
+    // Cancellation must not invoke a custom operation or claim any released bytes.
+    { var cancelled = new Cleaner { Cancel = true }; bool invoked = false;
+      var cr = cancelled.Clean(new CleanTarget { Key = "test_cancel", Custom = () => invoked = true });
+      Check(cr.State == ItemState.Skipped && cr.Freed == 0 && !invoked, "cancelled cleaning skips custom work");
+      cancelled.Cancel = false; }
     // --- update tags
     Check(Updater.ParseTag("v3.1.0")==new Version(3,1,0) && Updater.ParseTag("3.2")==new Version(3,2) && Updater.ParseTag("v4")==new Version(4,0) && Updater.ParseTag("abc")==null, "release tag parsing");
     Check(Updater.ParseTag("v4.1.1")>AppInfo.ParsedVersion && !(Updater.ParseTag("v4.1.0")>AppInfo.ParsedVersion) && !(Updater.ParseTag("v3.2.0")>AppInfo.ParsedVersion), "version compare");
@@ -67,6 +72,7 @@ class T {
     var old=Json.Read<Settings>("{\"Theme\":\"light\"}"); old.FillDefaults();
     Check(old.Theme=="light" && old.OrgRules.Count>0 && old.Language=="en" && old.AutoClean=="off", "old/partial settings files get defaults ("+old.Language+","+old.AutoClean+")");
     Console.WriteLine(fails==0?"ALL PASSED":fails+" FAILED");
+    Environment.ExitCode = fails == 0 ? 0 : 1;
   }
   static void AppInfoOverride(){}
 }
