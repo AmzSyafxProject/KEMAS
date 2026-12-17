@@ -468,7 +468,7 @@ namespace Kemas
             if (Cancel) return;
             try
             {
-                if ((di.Attributes & FileAttributes.ReparsePoint) != 0) { di.Delete(); return; }   // remove the link, never follow it
+                if ((di.Attributes & FileAttributes.ReparsePoint) != 0) { locked++; return; }   // preserve links and never follow them
                 foreach (var f in di.GetFiles())
                 {
                     if (Cancel) return;

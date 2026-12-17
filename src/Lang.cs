@@ -140,6 +140,7 @@ namespace Kemas
             A("ov_used", "{0} used  /  {1}", "{0} digunakan  /  {1}");
             A("perf_tips", "Performance Tips", "Tip Prestasi");
             A("view_tips", "View all tips", "Lihat semua tip");
+            A("quick_access", "Quick access", "Akses pantas");
             A("search_hint", "Search features, tools or settings", "Cari ciri, alat atau tetapan");
             A("last_scan_ago", "Last scan: {0}", "Imbasan terakhir: {0}");
             A("just_now", "just now", "baru sahaja");
@@ -370,6 +371,16 @@ namespace Kemas
             A("road_ram_d", "{0}% of RAM in use. Under 70% earns full marks. Close heavy apps or free memory.", "{0}% RAM digunakan. Bawah 70% dapat markah penuh. Tutup apps berat atau kosongkan memori.");
             A("road_ram_ok", "{0}% of RAM in use. Running smoothly.", "{0}% RAM digunakan. Berjalan lancar.");
             A("road_ram_btn", "Memory", "Memori");
+            A("w50a_t", "Simpler navigation", "Navigasi lebih mudah");
+            A("w50a_d", "Find tools in Clean, Performance, Storage, Applications and System tools.", "Cari alat dalam Bersih, Prestasi, Storan, Aplikasi dan Alat sistem.");
+            A("w50b_t", "A calmer interface", "Antara muka lebih kemas");
+            A("w50b_d", "A flatter design, quick access shortcuts and a responsive home view.", "Reka bentuk yang ringkas, akses pantas dan halaman utama yang menyesuaikan saiz.");
+            A("w50c_t", "Safer file recovery", "Pemulihan fail lebih selamat");
+            A("w50c_d", "File Organizer records moves before starting them; failed restores remain available for retry.", "Penyusun Fail merekod pemindahan sebelum bermula; pemulihan gagal boleh dicuba semula.");
+            A("w50d_t", "Clearer cleaning status", "Status pembersihan lebih jelas");
+            A("w50d_d", "Interrupted cleaning and files left behind are shown as partial instead of complete.", "Pembersihan yang dihentikan dan baki fail ditunjukkan sebagai separa, bukan selesai.");
+            A("w50e_t", "Administrator access", "Akses pentadbir");
+            A("w50e_d", "The standalone edition restarts with administrator permissions; the Store edition explains restricted tools.", "Edisi standalone dimulakan semula dengan akses pentadbir; edisi Store menerangkan alat yang terhad.");
             A("w41a_t", "Settings, redesigned", "Tetapan, direka semula");
             A("w41a_d", "A calm grouped list with one text size per role, segmented choices and a sidebar that follows as you scroll.", "Senarai berkumpulan yang tenang dengan satu saiz teks setiap peranan, pilihan bersegmen dan bar sisi yang mengikut semasa anda skrol.");
             A("w41b_t", "KEMAS icons and motion", "Ikon dan gerakan KEMAS");

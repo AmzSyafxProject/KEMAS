@@ -283,7 +283,6 @@ namespace Kemas
                 else if (!cached) { junkTotal = 0; TB("JunkText").Text = "-"; TB("JunkSub").Text = L.T("not_scanned"); }
             }
             RemoveLegacyAnimation();
-            StartBetaCountdown();
             if (S.AutoUpdate && Updater.Configured) Delay(4000, () => CheckUpdate(false));
             if (!welcome) Delay(1800, OfferInstall);
             Delay(6000, Native.TrimSelf);
@@ -367,7 +366,7 @@ namespace Kemas
             BT("BtnSmart").Click += (s, e) => RequestClean(true);
             BT("BtnDashScan").Click += (s, e) => StartScan(true);
             BT("QaClean").Click += (s, e) => E<RadioButton>("NavClean").IsChecked = true;
-            BT("QaOrg").Click += (s, e) => E<RadioButton>("NavMap").IsChecked = true;
+            BT("QaOrg").Click += (s, e) => E<RadioButton>("NavOrg").IsChecked = true;
             E<FrameworkElement>("DashRoot").SizeChanged += (s2, e2) => LayoutDash(e2.NewSize.Width);
             var setPairs = new[] { "SetCatApp:SecApp", "SetCatGen:SecGen", "SetCatClean:SecClean", "SetCatUpd:SecUpd", "SetCatHelp:SecHelp", "SetCatData:SecData" };
             bool spying = false;
@@ -977,6 +976,7 @@ namespace Kemas
             var gauge = E<FrameworkElement>("HeroGauge"); gauge.Width = gauge.Height = mode == 0 ? 112 : 152;
             E<FrameworkElement>("HeroOrbit").Visibility = Visibility.Collapsed;
             E<UniformGrid>("DashMetrics").Columns = mode == 0 ? 1 : 2;
+            E<UniformGrid>("HomeShortcuts").Columns = mode == 0 ? 2 : 4;
             var sto = E<FrameworkElement>("StoCard"); var tips = E<FrameworkElement>("TipsCard"); var bottom = E<Grid>("DashBottom");
             if (mode == 0)
             {

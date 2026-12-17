@@ -20,3 +20,8 @@ Do not publish or merge until Windows runtime tests pass. Keep existing Store id
 - Review update workflow, manifests, executable metadata, MSIX package version, docs, build and distribution.
 
 No runtime test results are claimed in this branch.
+
+## Candidate preparation
+Metadata and Store/standalone packaging version aligned to 5.0.0 / 5.0.0.0; release signing and Windows validation remain outstanding. Added Home quick-access buttons and bilingual update notes. No public release/submission has been made.
+
+Windows CI workflow added for source compilation and isolated engine + WPF XAML smoke checks; it does not certify installation, UI appearance, elevation, or actual Microsoft Store submission.

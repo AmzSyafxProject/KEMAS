@@ -1,8 +1,11 @@
 #!/bin/sh
 # Builds the Microsoft Store edition: same code, but the exe runs as the invoking user (no administrator, no allowElevation capability).
-# usage: sh store/build-store.sh 3.4.3.0   -> out/KEMAS_<version>_x64.msix
+# usage: sh store/build-store.sh 5.0.0.0   -> out/KEMAS_<version>_x64.msix
 set -e
 cd "$(dirname "$0")/.."
+VER=$(grep -o 'Version = "[0-9.]*"' src/Core.cs | grep -o '[0-9.]*')
+if [ "$#" -eq 0 ]; then set -- "$VER.0"; fi
+[ "$1" = "$VER.0" ] || { echo "Package version must match source: $VER.0"; exit 1; }
 sed 's/requireAdministrator/asInvoker/' res/app.manifest > /tmp/app.store.manifest
 sed 's#"app.manifest"#"/tmp/app.store.manifest"#' res/kemas.rc > res/kemas.store.rc
 mkdir -p out/store

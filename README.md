@@ -34,3 +34,7 @@ Built natively for Windows 10 and 11, KEMAS renders at your display's full refre
 Explore more projects at **[AMZProject Unity](https://amzsyafxproject.github.io)**.
 
 *Created by Amzar Syafiq · Ceritareka Studio. Thank you for choosing KEMAS.*
+
+## Development branch: KEMAS 5.0.0
+
+This branch is an unreleased development candidate. See [Development roadmap](docs/KEMAS-5-ROADMAP.md) for implemented changes and remaining Windows validation. The public download links still target the published release.

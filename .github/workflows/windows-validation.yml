@@ -1,0 +1,48 @@
+name: KEMAS Windows validation
+on:
+  push:
+    branches: ['development/5.0.0']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-validation:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile with .NET Framework 4.8 reference assemblies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.Component.MSBuild -property installationPath
+          $csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
+          if (!(Test-Path $csc)) { throw "Roslyn compiler unavailable: $csc" }
+          $framework = Join-Path ${env:ProgramFiles(x86)} 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
+          $assemblies = @('PresentationFramework','PresentationCore','WindowsBase','System.Xaml','System.Runtime.Serialization','System.Windows.Forms','System.Drawing','System.Xml','System.Core','System.Management')
+          $references = @($assemblies | ForEach-Object { 
+            $file = Join-Path $framework "$_.dll"
+            if (!(Test-Path $file)) { $file = Join-Path $framework "WPF\$_.dll" }
+            if (!(Test-Path $file)) { throw "Missing reference: $_" }
+            "/reference:$file"
+          })
+          $sources = @(Get-ChildItem src -Filter '*.cs' | ForEach-Object FullName)
+          $resources = @('/resource:src\Main.xaml,Main.xaml','/resource:src\Scene.xaml,Scene.xaml','/resource:res\kemas.ico,kemas.ico')
+          New-Item -ItemType Directory -Path out\validation -Force | Out-Null
+          & $csc /nologo /langversion:7.3 /target:winexe /main:Kemas.App /out:out\validation\KEMAS.exe @references @resources @sources
+          if ($LASTEXITCODE -ne 0) { throw 'Application compilation failed' }
+          & $csc /nologo /langversion:7.3 /target:exe /main:T /out:out\validation\EngineTest.exe @references @resources @sources tests\EngineTest.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Engine test compilation failed' }
+          & $csc /nologo /langversion:7.3 /target:exe /main:WindowsSmoke /out:out\validation\WindowsSmoke.exe @references @resources @sources tests\WindowsSmoke.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Smoke test compilation failed' }
+      - name: Run engine tests in isolated runner
+        shell: pwsh
+        run: |
+          & .\out\validation\EngineTest.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Engine regression tests failed' }
+      - name: Instantiate WPF layout in English and Malay
+        shell: pwsh
+        run: |
+          & .\out\validation\WindowsSmoke.exe
+          if ($LASTEXITCODE -ne 0) { throw 'WPF smoke test failed' }

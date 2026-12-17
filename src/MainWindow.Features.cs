@@ -259,11 +259,11 @@ namespace Kemas
         // ================================================================ what's new
         static readonly string[][] WhatsNewItems =
         {
-            new[] { "E713", "w41a" },   // settings redesign
-            new[] { "E790", "w41b" },   // icon set + motion
-            new[] { "E793", "w41c" },   // follows Windows theme
-            new[] { "E721", "w41d" },   // scan sheet
-            new[] { "E945", "w41e" },   // faster
+            new[] { "E713", "w50a" },
+            new[] { "E790", "w50b" },
+            new[] { "E793", "w50c" },
+            new[] { "E721", "w50d" },
+            new[] { "E945", "w50e" },
         };
 
         /// Returns true when the welcome screen was opened (first run).
@@ -1090,22 +1090,6 @@ namespace Kemas
         }
 
         /// Removes the video that older versions downloaded; KEMAS no longer fetches anything for its animation.
-        // Beta badge + live countdown to the official public release (25 Oct 2026, 00:00 Malaysia time).
-        void StartBetaCountdown()
-        {
-            var target = new DateTimeOffset(2026, 10, 25, 0, 0, 0, TimeSpan.FromHours(8));
-            var tb = E<TextBlock>("BetaCountdown"); var pill = E<FrameworkElement>("BetaPill");
-            Action tick = null;
-            var t = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-            tick = () =>
-            {
-                var left = target - DateTimeOffset.Now;
-                if (left <= TimeSpan.Zero) { tb.Text = "Official release"; t.Stop(); return; }
-                tb.Text = string.Format("{0}d {1:00}:{2:00}:{3:00}", left.Days, left.Hours, left.Minutes, left.Seconds);
-            };
-            t.Tick += (s, a) => tick(); tick(); t.Start();
-        }
-
         void RemoveLegacyAnimation()
         {
             try { var f = System.IO.Path.Combine(AppInfo.DataDir, "kemas_anim.mp4"); if (File.Exists(f)) File.Delete(f); } catch { }
