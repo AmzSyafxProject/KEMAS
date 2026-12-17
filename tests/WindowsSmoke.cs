@@ -32,6 +32,7 @@ public static class WindowsSmoke
             // Build the actual window (including code-generated navigation), without showing it
             // or triggering startup scanning, update checks or user-facing prompts.
             Settings.Current = new Settings { Language = "en", Theme = "light", ReducedMotion = true, CloseToTray = false };
+            Settings.Current.FillDefaults();
             L.Set("en");
             var main = new MainWin();
             main.Build();
