@@ -6,14 +6,14 @@
 
 **KEMAS is a premium, native Windows utility that keeps your computer clean, organized and fast — without the clutter, ads or complexity of traditional cleaners.**
 
-Every computer slows down over time. Temporary files pile up, caches grow silently, downloads turn into chaos and background apps quietly consume memory. KEMAS brings it all back under control in a single, beautifully crafted experience. One click restores space and speed; thoughtful safeguards make sure nothing important is ever touched.
+Every computer slows down over time. Temporary files pile up, caches grow silently, downloads turn into chaos and background apps quietly consume memory. KEMAS brings it all back under control in a single, beautifully crafted experience. Cleaning and organization can reclaim space; review selected targets and keep backups for important files.
 
-Built natively for Windows 10 and 11, KEMAS renders at your display's full refresh rate, runs every heavy task in the background so the interface never stutters, and releases its own memory when idle. It is light enough to forget about, and powerful enough to rely on every day.
+Built natively for Windows 10 and 11, KEMAS renders at your display's full refresh rate, runs many heavy tasks in the background, and releases its own memory when idle. It is light enough to forget about, and powerful enough to rely on every day.
 
 ### What KEMAS does
-- **Smart Clean** — one click to clear temporary files, browser caches, Prefetch, thumbnail caches, error reports, update leftovers and the Recycle Bin, then free up unused memory.
+- **Smart Clean** — review and clean selected temporary files and caches. Prefetch, Recycle Bin and RAM trimming are not enabled by default.
 - **Health Score** — a live overview of storage, memory and junk, so you always know how your PC is doing.
-- **File Organizer** — sorts Downloads, Pictures, Videos, Music and any folder you choose into tidy folders by type or by date. Your rules, your folder names. Export your setup and share it with anyone. Every move can be undone.
+- **File Organizer** — sorts Downloads, Pictures, Videos, Music and any folder you choose into tidy folders by type or by date. Your rules, your folder names. Export your setup and share it with anyone. Undo retains incomplete operations for retry; do not treat it as a backup.
 - **Memory Booster** — see exactly which apps use your RAM, release unused memory, or close heavy apps safely. Windows system processes are always protected.
 - **Startup Apps** — choose what launches with Windows for a faster boot.
 - **Programs** — find the biggest programs on your PC and remove the ones you no longer need.
@@ -28,7 +28,7 @@ Built natively for Windows 10 and 11, KEMAS renders at your display's full refre
 
 ### Get started
 1. Download **KEMAS.exe** from the [latest release](https://github.com/AmzSyafxProject/KEMAS/releases/latest).
-2. Run it and choose **Yes** when Windows asks for permission.
+2. Run KEMAS. The 5.0.0 standalone preview starts with ordinary permissions and requests UAC only for administrator operations; Store builds do not offer elevation.
 3. Choose **Install** to add KEMAS to your Start menu — future updates arrive automatically inside the app.
 
 Explore more projects at **[AMZProject Unity](https://amzsyafxproject.github.io)**.
@@ -37,4 +37,4 @@ Explore more projects at **[AMZProject Unity](https://amzsyafxproject.github.io)
 
 ## Development branch: KEMAS 5.0.0
 
-This branch is an unreleased development candidate. See [Development roadmap](docs/KEMAS-5-ROADMAP.md) for implemented changes and remaining Windows validation. The public download links still target the published release.
+This branch is an unreleased development candidate. See [Development roadmap](docs/KEMAS-5-ROADMAP.md) for implemented changes and remaining Windows validation. An unsigned standalone preview can be downloaded from a successful [Windows validation workflow](https://github.com/AmzSyafxProject/KEMAS/actions/workflows/windows-validation.yml) under Artifacts. It is for testing only, not a Store package or release. The public download links still target the published release.

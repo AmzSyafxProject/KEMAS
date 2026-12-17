@@ -30,7 +30,7 @@ jobs:
           $sources = @(Get-ChildItem src -Filter '*.cs' | ForEach-Object FullName)
           $resources = @('/resource:src\Main.xaml,Main.xaml','/resource:src\Scene.xaml,Scene.xaml','/resource:res\kemas.ico,kemas.ico')
           New-Item -ItemType Directory -Path out\validation -Force | Out-Null
-          & $csc /nologo /langversion:7.3 /target:winexe /main:Kemas.App /out:out\validation\KEMAS.exe @references @resources @sources
+          & $csc /nologo /langversion:7.3 /target:winexe /win32manifest:res\app.manifest /win32icon:res\kemas.ico /main:Kemas.App /out:out\validation\KEMAS.exe @references @resources @sources
           if ($LASTEXITCODE -ne 0) { throw 'Application compilation failed' }
           & $csc /nologo /langversion:7.3 /target:exe /main:T /out:out\validation\EngineTest.exe @references @resources @sources tests\EngineTest.cs
           if ($LASTEXITCODE -ne 0) { throw 'Engine test compilation failed' }
@@ -46,3 +46,15 @@ jobs:
         run: |
           & .\out\validation\WindowsSmoke.exe
           if ($LASTEXITCODE -ne 0) { throw 'WPF smoke test failed' }
+      - name: Prepare unsigned standalone preview
+        shell: pwsh
+        run: |
+          (Get-FileHash out\validation\KEMAS.exe -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content -Encoding ascii out\validation\KEMAS.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KEMAS-5.0.0-unsigned-preview
+          path: |
+            out/validation/KEMAS.exe
+            out/validation/KEMAS.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
