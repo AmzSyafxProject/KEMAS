@@ -1323,13 +1323,13 @@ namespace Kemas
                 }, () =>
                 {
                     if (res == null) res = new OrgOutcome();
-                    SetOvItem("undo", res.Skipped.Count > 0 ? ItemState.Partial : ItemState.Done, string.Format(L.T("restored_n"), res.Moved));
+                    SetOvItem("undo", !res.UndoComplete ? ItemState.Partial : ItemState.Done, string.Format(L.T("restored_n"), res.Moved));
                     var notes = res.Skipped.Take(25).Select(s => { var a = s.Split('|'); return Tuple.Create(a[0] + ": " + NoteText(a.Length > 1 ? a[1] : ""), true); }).ToList();
                     var chips = new List<Tuple<string, string>> { Tuple.Create(string.Format(L.T("chip_restored"), res.Moved), "good") };
                     if (res.Skipped.Count > 0) chips.Add(Tuple.Create(string.Format(L.T("chip_skipped"), res.Skipped.Count), "warn"));
-                    ShowDone(L.T("undo_done"), L.T("undo_done_sub"), res.Moved, true, L.T("files_restored"), chips, notes);
+                    ShowDone(res.UndoComplete ? L.T("undo_done") : Tx("Restore incomplete", "Pemulihan belum lengkap"), L.T("undo_done_sub"), res.Moved, true, L.T("files_restored"), chips, notes);
                     Log(string.Format(L.T("restored_n"), res.Moved));
-                    History.MarkUndone("org:" + f);
+                    if (res.UndoComplete) History.MarkUndone("org:" + f);
                     History.Add("undo", L.T("hist_undo_org"), string.Format(L.T("restored_n"), res.Moved));
                     RefreshHistory();
                 });

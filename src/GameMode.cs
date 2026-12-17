@@ -257,11 +257,17 @@ namespace Kemas
                 string.Join("\n", what) + "\n\n" + Tx("Your PC will use more power and may run warmer. Turn Boost off here to go back to your current plan. No apps are closed.", "PC akan guna lebih kuasa dan mungkin lebih panas. Matikan Boost di sini untuk kembali ke pelan semasa. Tiada apps ditutup."),
                 Tx("Turn on", "Hidupkan"), "E945", false, () =>
                 {
-                    if (current != null && current.Item1 != fast.Item1) { S.BoostPrevPlan = current.Item1; QueueSave(); }
-                    bool ok = SetPlan(fast.Item1);
-                    if (!gm) SetWinGameMode(true);
-                    if (ok) { History.Add("startup", ModTitle("Game"), Tx("Boost on: ", "Boost hidup: ") + fast.Item2); Toast(Tx("Boost is on.", "Boost hidup."), "E945"); }
-                    else Toast(Tx("Windows did not allow the change.", "Windows tidak membenarkan perubahan."), "E7BA");
+                    if (current == null) { Toast(Tx("Cannot identify the current power plan.", "Pelan kuasa semasa tidak dapat dikenal pasti."), "E7BA"); return; }
+                    S.BoostPrevPlan = current.Item1; S.BoostPrevGameMode = gm; SaveNow();
+                    bool planOk = SetPlan(fast.Item1);
+                    bool gameOk = planOk && (gm || SetWinGameMode(true));
+                    if (planOk && gameOk) { History.Add("startup", ModTitle("Game"), Tx("Boost on: ", "Boost hidup: ") + fast.Item2); Toast(Tx("Boost is on.", "Boost hidup."), "E945"); }
+                    else
+                    {
+                        bool restored = !planOk || SetPlan(current.Item1);
+                        if (restored) { S.BoostPrevPlan = ""; S.BoostPrevGameMode = null; SaveNow(); }
+                        Toast(restored ? Tx("Boost could not be enabled.", "Boost tidak dapat dihidupkan.") : Tx("Boost failed; review your power plan.", "Boost gagal; semak pelan kuasa anda."), "E7BA");
+                    }
                     ModGame();
                 });
         }
@@ -270,7 +276,7 @@ namespace Kemas
         {
             var back = plans.FirstOrDefault(p => p.Item1.Equals(S.BoostPrevPlan ?? "", StringComparison.OrdinalIgnoreCase)) ?? (plans.FirstOrDefault(p => p.Item1.ToLowerInvariant() == PlanBalanced) ?? plans.FirstOrDefault(p => p.Item2.IndexOf("balanced", StringComparison.OrdinalIgnoreCase) >= 0 || p.Item2.IndexOf("seimbang", StringComparison.OrdinalIgnoreCase) >= 0));
             if (back == null) { Toast(Tx("No plan to go back to. Choose one in Optimization Profiles.", "Tiada pelan untuk kembali. Pilih dalam Profil Pengoptimuman."), "E7BA"); return; }
-            if (SetPlan(back.Item1)) { History.Add("startup", ModTitle("Game"), Tx("Boost off: ", "Boost mati: ") + back.Item2); Toast(back.Item2, "E73E"); S.BoostPrevPlan = ""; QueueSave(); }
+            if (SetPlan(back.Item1) && (!S.BoostPrevGameMode.HasValue || SetWinGameMode(S.BoostPrevGameMode.Value))) { History.Add("startup", ModTitle("Game"), Tx("Boost off: ", "Boost mati: ") + back.Item2); Toast(back.Item2, "E73E"); S.BoostPrevPlan = ""; S.BoostPrevGameMode = null; SaveNow(); }
             else Toast(Tx("Windows did not allow the change.", "Windows tidak membenarkan perubahan."), "E7BA");
             ModGame();
         }

@@ -4,7 +4,7 @@ class T {
   static int fails=0;
   static void Check(bool ok, string what){ Console.WriteLine((ok?"PASS ":"FAIL ")+what); if(!ok) fails++; }
   static void Main(){
-    string root=Path.Combine(Path.GetTempPath(),"kt"); if(Directory.Exists(root)) Directory.Delete(root,true);
+    string root=Path.Combine(Path.GetTempPath(),"KemasTests_"+Guid.NewGuid().ToString("N"));
     // --- custom rules
     var rules=new List<OrgRule>{ new OrgRule("Gambar Saya", ".JPG, png;*.webp"), new OrgRule("Projek/Edit", "prproj aep"), new OrgRule("", "zip") };
     var map=Organizer.BuildMap(rules);
@@ -21,13 +21,20 @@ class T {
     Check(plan.Any(p=>p.File=="d.zip" && p.Destination.EndsWith("Lain-lain")), "unknown types go to custom 'others' name");
     Directory.CreateDirectory(Path.Combine(dl,"Gambar Saya")); File.WriteAllText(Path.Combine(dl,"Gambar Saya","a.jpg"),"old");
     File.Delete(Path.Combine(dl,"c.prproj"));
-    AppInfoOverride();
-    var res=Organizer.Run(plan,()=>false,null);
+    var res=Organizer.Run(plan,()=>false,null,Path.Combine(root,"undo"));
     Check(res.Moved==4 && res.Skipped.Count==1 && res.Skipped[0].StartsWith("c.prproj|"), "run: moved 4, missing file reported ("+string.Join(",",res.Skipped)+")");
     Check(File.Exists(Path.Combine(dl,"Gambar Saya","a (1).jpg")), "name clash -> 'a (1).jpg'");
-    var und=Organizer.Undo(Organizer.LastUndoFile(),null);
+    var und=Organizer.Undo(res.UndoFile,null);
     Check(und.Moved==4 && File.Exists(Path.Combine(dl,"a.jpg")) && File.ReadAllText(Path.Combine(dl,"Gambar Saya","a.jpg"))=="old", "undo restores files, keeps pre-existing file");
     Check(!Directory.Exists(Path.Combine(dl,"Lain-lain")), "undo removes folders it emptied");
+    // Partial undo remains retryable when the original location is occupied.
+    { var f=Path.Combine(dl,"retry.txt"); File.WriteAllText(f,"original");
+      var d=Path.Combine(dl,"retry"); var a=new PlanItem{Source=f,File="retry.txt",DestDir=d};
+      var moved=Organizer.Run(new List<PlanItem>{a},()=>false,null,Path.Combine(root,"undo"));
+      File.WriteAllText(f,"conflict"); var partial=Organizer.Undo(moved.UndoFile,null);
+      Check(!partial.UndoComplete && partial.Skipped.Count==1 && File.Exists(moved.UndoFile), "partial undo retains journal");
+      File.Delete(f); var retry=Organizer.Undo(moved.UndoFile,null);
+      Check(retry.UndoComplete && File.ReadAllText(f)=="original", "partial undo can be retried"); }
     // --- date folders
     var dplan=Organizer.Plan(new List<OrgFolder>{ new OrgFolder("D",dl,true,true) },rules,"x",1);
     Check(dplan.All(p=>p.Destination.EndsWith("2026-03")), "date format 2026-03");

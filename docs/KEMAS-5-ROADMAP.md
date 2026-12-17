@@ -13,8 +13,8 @@ Do not publish or merge until Windows runtime tests pass. Keep existing Store id
 ## Remaining
 - Test on Windows 10/11 with admin/standard accounts, portable, installed and Store MSIX, accepted and cancelled UAC.
 - Test cancel during scan/clean/Windows tool, locked/reparse folders, partial result accounting, and scheduled cleaning.
-- File Organizer crash-safe journal and retriable partial Undo.
-- Atomic settings, interprocess locking, Game Mode failure handling.
+- Implemented: write-ahead Organizer journal and retriable partial Undo; atomic settings/history replacement; scheduled clean skips if foreground instance owns the mutex; Game Mode rollback attempts. Windows runtime verification remains required.
+- Validate recovery after abrupt exit, destination conflicts, journal write failure, power-plan rollback, and scheduled job overlap.
 - Redesign information architecture: Home, Clean, Performance, Storage, Applications, System Tools, Settings. Search functions in both languages, responsive WPF layout at different DPI/scales, themes and reduced motion.
 - Review update workflow, manifests, executable metadata, MSIX package version, docs, build and distribution.
 

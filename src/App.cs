@@ -47,19 +47,24 @@ namespace Kemas
             L.Set(Settings.Current.Language);
 
             if (has("--uninstall")) return UninstallMode(has("--quiet"));
-            if (has("--autoclean")) return AutoClean.Run();
+            bool scheduled = has("--autoclean");
 
             bool created;
             mutex = new Mutex(true, "Local\\KEMAS_Instance_v3", out created);
             showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "Local\\KEMAS_Show_v3");
             if (!created)
             {
+                // Scheduled cleaning must not race the foreground instance or its settings.
+                if (scheduled) { mutex.Dispose(); mutex = null; showSignal.Dispose(); return 0; }
                 // already running: bring the existing window forward (unless we are a fresh update restarting)
                 if (!has("--updated") && !has("--elevated")) { showSignal.Set(); return 0; }
                 for (int i = 0; i < 80 && !created; i++) { Thread.Sleep(150); try { created = mutex.WaitOne(0); } catch (AbandonedMutexException) { created = true; } }
                 if (!created) { showSignal.Set(); mutex.Dispose(); mutex = null; return 1; }
             }
 
+            // Read state after acquiring the mutex in case the previous instance saved before exiting.
+            Settings.Current = Settings.Load(); L.Set(Settings.Current.Language);
+            if (scheduled) { try { return AutoClean.Run(); } finally { ReleaseMutex(); showSignal.Dispose(); } }
             Installer.CleanupOldFiles();
             bool tray = has("--tray");
 

@@ -82,15 +82,10 @@ namespace Kemas
         /// Deletes the contents of a cache folder; files in use are skipped. Returns bytes freed.
         public static long EmptyDir(string dir)
         {
-            long freed = 0;
-            try
-            {
-                foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
-                    try { long l = f.Length; f.Attributes = FileAttributes.Normal; f.Delete(); freed += l; } catch { }
-                foreach (var s in new DirectoryInfo(dir).GetDirectories()) try { s.Delete(true); } catch { }
-            }
-            catch { }
-            return freed;
+            var cleaner = new Cleaner { SkipRecentTemp = false, RemoveLockedAtRestart = false };
+            long before = cleaner.TreeSize(dir);
+            if (!cleaner.ClearFolder(dir, false)) return 0;
+            return Math.Max(0, before - cleaner.TreeSize(dir));
         }
     }
 

@@ -150,6 +150,7 @@ namespace Kemas
         [DataMember] public int SettingsRev;
         [DataMember] public string NavOpen = "";            // sidebar categories left open, e.g. "ov,cl"
         [DataMember] public bool SideCompact = false;      // icon-only sidebar
+        [DataMember] public bool? BoostPrevGameMode;
         [DataMember] public string BoostPrevPlan = "";      // power plan to go back to when Game Boost is turned off
         [DataMember] public string AutoClean = "off";       // off | daily | weekly
         [DataMember] public bool AutoUpdate = true;
@@ -239,12 +240,29 @@ namespace Kemas
             try
             {
                 Directory.CreateDirectory(AppInfo.DataDir);
-                string tmp = AppInfo.SettingsFile + ".tmp";
-                File.WriteAllText(tmp, Json.Write(this), Encoding.UTF8);
-                if (File.Exists(AppInfo.SettingsFile)) File.Delete(AppInfo.SettingsFile);
-                File.Move(tmp, AppInfo.SettingsFile);
+                AtomicFile.Write(AppInfo.SettingsFile, Json.Write(this));
             }
             catch (Exception ex) { Log.Error("Settings.Save", ex); }
+        }
+    }
+
+    // Write on the same volume and atomically replace the destination. Never delete the old file first.
+    public static class AtomicFile
+    {
+        public static void Write(string path, string data)
+        {
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    byte[] bytes = new UTF8Encoding(false).GetBytes(data);
+                    stream.Write(bytes, 0, bytes.Length); stream.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
         }
     }
 
@@ -285,7 +303,7 @@ namespace Kemas
                 {
                     Directory.CreateDirectory(AppInfo.DataDir);
                     if (items.Count > 200) items.RemoveRange(200, items.Count - 200);
-                    File.WriteAllText(FilePath, Json.Write(new HistFile { Items = items }), Encoding.UTF8);
+                    AtomicFile.Write(FilePath, Json.Write(new HistFile { Items = items }));
                 }
                 catch (Exception ex) { Log.Error("History.Save", ex); }
             }
@@ -293,14 +311,17 @@ namespace Kemas
         public static HistEntry Add(string kind, string title, string detail, string receipt = "", string undo = "")
         {
             var e = new HistEntry { Time = DateTime.Now.ToString("s"), Kind = kind, Title = title, Detail = detail, Receipt = receipt ?? "", Undo = undo ?? "" };
-            var l = Load(); l.Insert(0, e); Save(l);
+            lock (gate) { var l = Load(); l.Insert(0, e); Save(l); }
             return e;
         }
         public static void MarkUndone(string undo)
         {
-            var l = Load(); bool ch = false;
-            foreach (var e in l) if (e.Undo == undo && !e.Undone) { e.Undone = true; ch = true; }
-            if (ch) Save(l);
+            lock (gate)
+            {
+                var l = Load(); bool ch = false;
+                foreach (var e in l) if (e.Undo == undo && !e.Undone) { e.Undone = true; ch = true; }
+                if (ch) Save(l);
+            }
         }
     }
 
