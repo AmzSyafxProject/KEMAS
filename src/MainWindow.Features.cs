@@ -244,11 +244,11 @@ namespace Kemas
         // ================================================================ what's new
         static readonly string[][] WhatsNewItems =
         {
-            new[] { "E713", "w41a" },   // settings redesign
-            new[] { "E790", "w41b" },   // icon set + motion
-            new[] { "E793", "w41c" },   // follows Windows theme
-            new[] { "E721", "w41d" },   // scan sheet
-            new[] { "E945", "w41e" },   // faster
+            new[] { "E80F", "w411home" },
+            new[] { "E721", "w411scan" },
+            new[] { "E777", "w411undo" },
+            new[] { "E713", "w411safe" },
+            new[] { "E72E", "w411store" },
         };
 
         /// Returns true when the welcome screen was opened (first run).
@@ -374,6 +374,7 @@ namespace Kemas
             int i = 0;
             foreach (var it in WhatsNewItems)
             {
+                if (it[1] == "w411store" && !AppInfo.IsStore) continue;
                 var row = new Grid { Margin = new Thickness(0, 12, 0, 0), Opacity = S.ReducedMotion ? 1 : 0 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition());

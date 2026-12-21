@@ -1,7 +1,7 @@
 name: KEMAS Windows UI preview
 on:
   push:
-    branches: [design/kemas-ui-refresh]
+    branches: [design/kemas-ui-refresh, main]
 permissions:
   contents: read
 jobs:
@@ -109,6 +109,17 @@ jobs:
                       }
                       var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
                       bitmap.Render(root);
+                      if (name == "Clean") {
+                        typeof(MainWin).GetMethod("ShowWhatsNew", flags).Invoke(main, null);
+                        var version = (System.Windows.Controls.TextBlock)w.FindName("WnVersion");
+                        var list = (System.Windows.Controls.StackPanel)w.FindName("WnList");
+                        if (!object.Equals(version.Text, "v" + AppInfo.Version) || list.Children.Count != (store ? 5 : 4))
+                          throw new InvalidOperationException("Incorrect version or edition-specific update notes.");
+                        if (!L.T("w411home_t").Contains(mode == "dark" ? "Utama" : "Home"))
+                          throw new InvalidOperationException("What's New translations did not follow the current language.");
+                        ((System.Windows.Controls.Grid)w.FindName("WhatsNewLayer")).Visibility = Visibility.Collapsed;
+                        Console.WriteLine("PASS localized What's New matches the installed version and edition");
+                      }
                       if (store && name == "Clean") {
                         typeof(MainWin).GetMethod("ShowStoreAdminInfo", flags).Invoke(main, null);
                         var dialog = (System.Windows.Controls.Grid)w.FindName("DialogLayer");

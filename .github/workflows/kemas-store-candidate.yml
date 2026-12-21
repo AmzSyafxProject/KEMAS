@@ -1,7 +1,7 @@
 name: Build KEMAS Store candidate
 on:
   push:
-    branches: [design/kemas-ui-refresh]
+    branches: [design/kemas-ui-refresh, main]
     paths: ['.github/workflows/kemas-store-candidate.yml', 'src/**', 'store/**']
 permissions:
   contents: read
@@ -15,7 +15,9 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $candidate = '4.1.1'
+          $core = Get-Content src\Core.cs -Raw
+          if ($core -notmatch 'public const string Version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Cannot read KEMAS release version' }
+          $candidate = $Matches[1]
           $v = "$candidate.0"
           $fx = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
@@ -24,14 +26,11 @@ jobs:
           $pack = Get-ChildItem $sdk -Recurse -Filter makeappx.exe | Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
           if (!$pack) { throw 'Microsoft SDK packaging tool not found' }
           $refs = 'mscorlib','System','System.Core','System.Xaml','System.Xml','System.Runtime.Serialization','System.Windows.Forms','System.Drawing','System.Management','WindowsBase','PresentationCore','PresentationFramework' | ForEach-Object { "/r:$fx\$_.dll" }
-          Copy-Item src candidate-src -Recurse
-          (Get-Content candidate-src\Core.cs -Raw) -replace 'public const string Version = "[0-9.]+"', ('public const string Version = "' + $candidate + '"') | Set-Content -Encoding UTF8 candidate-src\Core.cs
-          (Get-Content candidate-src\App.cs -Raw) -replace 'Assembly(File)?Version\("[0-9.]+"\)', ('Assembly$1Version("' + $v + '")') | Set-Content -Encoding UTF8 candidate-src\App.cs
-          (Get-Content res\app.manifest -Raw).Replace('requireAdministrator','asInvoker') -replace 'version="3\.0\.3\.0"', ('version="' + $v + '"') | Set-Content -Encoding UTF8 candidate.manifest
+          (Get-Content res\app.manifest -Raw).Replace('requireAdministrator','asInvoker') | Set-Content -Encoding UTF8 candidate.manifest
           New-Item -ItemType Directory layout, output | Out-Null
           Copy-Item store\Assets layout\Assets -Recurse
           (Get-Content store\AppxManifest.template.xml -Raw).Replace('@VERSION@',$v) | Set-Content -Encoding UTF8 layout\AppxManifest.xml
-          $src = @(Get-ChildItem candidate-src\*.cs | ForEach-Object FullName)
+          $src = @(Get-ChildItem src\*.cs | ForEach-Object FullName)
           $res = '/resource:src\Main.xaml,Main.xaml','/resource:src\Scene.xaml,Scene.xaml','/resource:res\kemas.ico,kemas.ico'
           & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /platform:x64 /win32manifest:candidate.manifest /win32icon:res\kemas.ico /out:layout\KEMAS.exe @refs @res @src
           if ($LASTEXITCODE) { throw 'Store executable build failed' }

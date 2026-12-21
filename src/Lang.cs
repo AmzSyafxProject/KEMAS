@@ -413,6 +413,16 @@ namespace Kemas
             A("road_ram_d", "{0}% of RAM in use. Under 70% earns full marks. Close heavy apps or free memory.", "{0}% RAM digunakan. Bawah 70% dapat markah penuh. Tutup apps berat atau kosongkan memori.");
             A("road_ram_ok", "{0}% of RAM in use. Running smoothly.", "{0}% RAM digunakan. Berjalan lancar.");
             A("road_ram_btn", "Memory", "Memori");
+            A("w411home_t", "A simpler Home", "Utama lebih ringkas");
+            A("w411home_d", "Start with one scan button. Files, Storage and Recovery stay visible; specialist features live in All tools.", "Mula dengan satu butang imbas. Fail, Storan dan Pemulihan mudah dicapai; fungsi lanjutan ada di Semua alat.");
+            A("w411scan_t", "Review before cleaning", "Semak sebelum bersihkan");
+            A("w411scan_d", "See what the scan found before deciding. Scheduled cleaning skips optional system items.", "Lihat hasil imbasan sebelum memilih. Pembersihan berjadual tidak menyentuh item sistem pilihan.");
+            A("w411undo_t", "Undo can pick up where it stopped", "Undo boleh sambung semula");
+            A("w411undo_d", "A name conflict no longer consumes the recovery record, and KEMAS does not overwrite the newer file.", "Konflik nama tidak menutup rekod pemulihan. KEMAS tidak menimpa fail yang lebih baharu.");
+            A("w411safe_t", "Safer settings and setup", "Tetapan dan installer lebih selamat");
+            A("w411safe_d", "Settings keep a backup. Setup keeps the existing executable during replacement and no longer force-closes KEMAS.", "Tetapan ada sandaran. Installer mengekalkan fail program lama semasa penggantian dan tidak lagi menutup KEMAS secara paksa.");
+            A("w411store_t", "Admin actions are clearly marked", "Tindakan pentadbir ditanda jelas");
+            A("w411store_d", "An animated lock explains Store limits and links to the official GitHub installer, without restarting the app.", "Lock beranimasi menerangkan had Store dan menyediakan pautan installer GitHub rasmi tanpa memulakan semula aplikasi.");
             A("w41a_t", "Settings, redesigned", "Tetapan, direka semula");
             A("w41a_d", "A calm grouped list with one text size per role, segmented choices and a sidebar that follows as you scroll.", "Senarai berkumpulan yang tenang dengan satu saiz teks setiap peranan, pilihan bersegmen dan bar sisi yang mengikut semasa anda skrol.");
             A("w41b_t", "KEMAS icons and motion", "Ikon dan gerakan KEMAS");
