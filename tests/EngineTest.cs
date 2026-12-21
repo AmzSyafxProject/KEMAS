@@ -3,8 +3,8 @@ class T {
   static List<string> CleanTargetsDefaults(){ return Cleaner.CreateTargets().Where(x=>x.Default).Select(x=>x.Key).ToList(); }
   static int fails=0;
   static void Check(bool ok, string what){ Console.WriteLine((ok?"PASS ":"FAIL ")+what); if(!ok) fails++; }
-  static void Main(){
-    string root=Path.Combine(Path.GetTempPath(),"kt"); if(Directory.Exists(root)) Directory.Delete(root,true);
+  static int Main(){
+    string root=Path.Combine(Path.GetTempPath(),"kemas-tests-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
     // --- custom rules
     var rules=new List<OrgRule>{ new OrgRule("Gambar Saya", ".JPG, png;*.webp"), new OrgRule("Projek/Edit", "prproj aep"), new OrgRule("", "zip") };
     var map=Organizer.BuildMap(rules);
@@ -25,9 +25,28 @@ class T {
     var res=Organizer.Run(plan,()=>false,null);
     Check(res.Moved==4 && res.Skipped.Count==1 && res.Skipped[0].StartsWith("c.prproj|"), "run: moved 4, missing file reported ("+string.Join(",",res.Skipped)+")");
     Check(File.Exists(Path.Combine(dl,"Gambar Saya","a (1).jpg")), "name clash -> 'a (1).jpg'");
-    var und=Organizer.Undo(Organizer.LastUndoFile(),null);
+    var und=Organizer.Undo(res.UndoFile,null);
     Check(und.Moved==4 && File.Exists(Path.Combine(dl,"a.jpg")) && File.ReadAllText(Path.Combine(dl,"Gambar Saya","a.jpg"))=="old", "undo restores files, keeps pre-existing file");
     Check(!Directory.Exists(Path.Combine(dl,"Lain-lain")), "undo removes folders it emptied");
+    // --- undo checkpoints: a conflict must not consume the recovery record
+    var tx=Path.Combine(root,"retry"); var outDir=Path.Combine(tx,"Sorted"); Directory.CreateDirectory(tx);
+    var srcA=Path.Combine(tx,"conflict.txt"); var srcB=Path.Combine(tx,"clear.txt");
+    File.WriteAllText(srcA,"original"); File.WriteAllText(srcB,"other");
+    var moved=Organizer.Run(new List<PlanItem> {
+        new PlanItem { Source=srcA, DestDir=outDir, File="conflict.txt" },
+        new PlanItem { Source=srcB, DestDir=outDir, File="clear.txt" } },null,null);
+    Check(moved.Moved==2 && File.Exists(moved.UndoFile) && Organizer.UndoCount(moved.UndoFile)==2, "moves have a persistent recovery journal");
+    File.WriteAllText(srcA,"newer file");
+    var partial=Organizer.Undo(moved.UndoFile,null);
+    Check(partial.Moved==1 && partial.Skipped.Count==1 && Organizer.UndoCount(moved.UndoFile)==1 && File.ReadAllText(srcA)=="newer file" && File.ReadAllText(srcB)=="other", "partial undo preserves both files and retries only the blocked entry");
+    File.Delete(srcA);
+    var retry=Organizer.Undo(moved.UndoFile,null);
+    Check(retry.Moved==1 && retry.UndoFile==null && File.ReadAllText(srcA)=="original" && !File.Exists(moved.UndoFile), "retry restores remaining item and retires journal");
+    var atomic=Path.Combine(root,"settings-fixture.json");
+    DurableText.Write(atomic,"first");
+    DurableText.Write(atomic,"changed",atomic+".bak");
+    Check(File.ReadAllText(atomic)=="changed" && File.ReadAllText(atomic+".bak")=="first", "atomic write retains previous settings");
+    Check(Cleaner.CreateTargets().Where(item=>new[]{"recycle","prefetch","winupdate"}.Contains(item.Key)).All(Cleaner.ManualOnly), "optional system categories excluded from unattended cleaning");
     // --- date folders
     var dplan=Organizer.Plan(new List<OrgFolder>{ new OrgFolder("D",dl,true,true) },rules,"x",1);
     Check(dplan.All(p=>p.Destination.EndsWith("2026-03")), "date format 2026-03");
@@ -51,10 +70,24 @@ class T {
     { var d=CleanTargetsDefaults(); Check(!d.Contains("prefetch") && !d.Contains("recycle") && d.Contains("usertemp"), "prefetch+recycle off by default"); Check(!new Settings().TrimRamOnSmart, "RAM trim off by default"); }
     Check(Memory.IsShell("explorer") && Memory.IsShell("Explorer.exe") && Memory.IsShell("dwm") && !Memory.IsShell("notepad") && Memory.Kill("explorer")==0, "explorer is never trimmed or ended");
     Check(!c.ClearFolder("/",false) && !c.ClearFolder(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),false), "refuses to clear protected roots");
+    var lockedRoot=Path.Combine(root,"locked"); Directory.CreateDirectory(lockedRoot);
+    var lockedFile=Path.Combine(lockedRoot,"inuse.tmp"); File.WriteAllText(lockedFile,"hold");
+    using (var held=new FileStream(lockedFile,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
+      var guarded=new Cleaner { RemoveLockedAtRestart=false };
+      var lockedResult=guarded.Clean(new CleanTarget { Key="fixture", Folders=()=>new[]{lockedRoot} });
+      Check(lockedResult.State==ItemState.Partial && lockedResult.Locked==1 && File.Exists(lockedFile), "locked cleanup stays partial and retains the file");
+    }
+    var keep=Path.Combine(root,"keep"); var link=Path.Combine(root,"test-junction"); Directory.CreateDirectory(keep);
+    var keepFile=Path.Combine(keep,"keep.txt"); File.WriteAllText(keepFile,"leave me");
+    using (var jp=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c mklink /J \"" + link + "\" \"" + keep + "\"") { UseShellExecute=false, CreateNoWindow=true })) {
+      jp.WaitForExit();
+      Check(jp.ExitCode==0 && !c.ClearFolder(link,false) && File.Exists(keepFile), "redirected root is not traversed or cleaned");
+    }
+    if (Directory.Exists(link)) Directory.Delete(link);
     // --- update tags
     Check(Updater.ParseTag("v3.1.0")==new Version(3,1,0) && Updater.ParseTag("3.2")==new Version(3,2) && Updater.ParseTag("v4")==new Version(4,0) && Updater.ParseTag("abc")==null, "release tag parsing");
-    Check(Updater.ParseTag("v4.1.1")>AppInfo.ParsedVersion && !(Updater.ParseTag("v4.1.0")>AppInfo.ParsedVersion) && !(Updater.ParseTag("v3.2.0")>AppInfo.ParsedVersion), "version compare");
-    { var b=Support.Body("Problem report","It crashed",true,300); Check(b.Contains("It crashed") && b.Contains("KEMAS: 4.1.0") && Support.MailtoUrl("Question","hi",true).StartsWith("mailto:amzarsyaf2002@gmail.com?subject=") && Support.MailtoUrl("Question",new string('x',5000),true).Length < 2100 && Support.GmailUrl("Suggestion","hi",false).Contains("su=KEMAS"), "support report builder"); }
+    Check(Updater.ParseTag("v4.1.2")>AppInfo.ParsedVersion && !(Updater.ParseTag("v4.1.1")>AppInfo.ParsedVersion) && !(Updater.ParseTag("v3.2.0")>AppInfo.ParsedVersion), "version compare");
+    { var b=Support.Body("Problem report","It crashed",true,300); Check(b.Contains("It crashed") && b.Contains("KEMAS: " + AppInfo.Version) && Support.MailtoUrl("Question","hi",true).StartsWith("mailto:amzarsyaf2002@gmail.com?subject=") && Support.MailtoUrl("Question",new string('x',5000),true).Length < 2100 && Support.GmailUrl("Suggestion","hi",false).Contains("su=KEMAS"), "support report builder"); }
     { var st=Json.Read<Settings>("{\"Theme\":\"light\"}"); Check(st.RemoveLockedAtRestart && !st.WelcomeDone, "new settings defaults"); }
     { var ts=Cleaner.CreateTargets(); Check(ts.Where(Cleaner.IsDeep).All(x=>!x.Default) && ts.Count(Cleaner.IsDeep)==6 && ts.Select(x=>x.Key).Distinct().Count()==ts.Count, "deep targets off by default, unique keys"); }
     { var hf=Json.Read<HistFile>(Json.Write(new HistFile{Items=new List<HistEntry>{new HistEntry{Kind="organize",Title="T",Undo="org:x"}}})); Check(hf.Items.Count==1 && hf.Items[0].Undo=="org:x" && !hf.Items[0].Undone, "history json roundtrip"); }
@@ -66,7 +99,11 @@ class T {
     Check(prof.Rules.Count==s.OrgRules.Count && prof.OthersName=="Lain" && prof.DateFormat==2, "export/import profile roundtrip");
     var old=Json.Read<Settings>("{\"Theme\":\"light\"}"); old.FillDefaults();
     Check(old.Theme=="light" && old.OrgRules.Count>0 && old.Language=="en" && old.AutoClean=="off", "old/partial settings files get defaults ("+old.Language+","+old.AutoClean+")");
+    foreach (var journal in new[] { res.UndoFile, moved.UndoFile })
+      if (journal != null && File.Exists(journal+".done")) File.Delete(journal+".done");
+    Directory.Delete(root,true);
     Console.WriteLine(fails==0?"ALL PASSED":fails+" FAILED");
+    return fails==0 ? 0 : 1;
   }
   static void AppInfoOverride(){}
 }

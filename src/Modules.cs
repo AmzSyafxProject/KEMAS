@@ -136,6 +136,7 @@ namespace Kemas
             new[] { "SysInfo", "E7F4", "System Information", "Maklumat Sistem", "ut" },
             new[] { "Shredder", "E74D", "File Shredder", "Pemusnah Fail", "ut" },
             new[] { "Restore", "E777", "Backup & Restore", "Sandaran & Pemulihan", "ut" },
+            new[] { "AllTools", "E8A5", "All tools", "Semua alat", "hub" },
             new[] { "HubClean", "E721", "Smart Scan", "Imbasan Pintar", "hub" },
             new[] { "HubPerf", "EC4A", "Performance", "Prestasi", "hub" },
             new[] { "HubStore", "EDA2", "Storage", "Storan", "hub" },
@@ -165,9 +166,7 @@ namespace Kemas
             }
             BuildSidebar();
             DecoratePageHeaders();
-            // landing-page radios live hidden in the sidebar so the nav group stays exclusive
-            foreach (var h in new[] { "NavHubPerf", "NavHubStore", "NavHubPriv", "NavHubUtil", "NavTimeline", "NavOrg", "NavEmpty", "NavResidual", "NavDownloads", "NavRam", "NavProfiles", "NavBattery" })
-            { var r = E<RadioButton>(h); r.Visibility = Visibility.Collapsed; E<StackPanel>("NavStack").Children.Add(r); }
+
         }
 
         void RefreshModuleTexts()
@@ -199,10 +198,11 @@ namespace Kemas
             int gen; modGen.TryGetValue(id, out gen); modGen[id] = gen + 1;
             modBuilt.Remove(id);
             g.MaxWidth = 1240;
-            var head = new Grid { Margin = new Thickness(0, 4, 0, 20) };
+            var head = new Grid { Margin = new Thickness(0, 4, 0, 24) };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.ColumnDefinitions.Add(new ColumnDefinition());
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var m = Mods.FirstOrDefault(x => x[0] == id);
             string hex = CatColor("Nav" + id);
             head.Children.Add(HeaderTile(m == null ? "E8A5" : m[1], hex));
@@ -211,9 +211,12 @@ namespace Kemas
             var st = new TextBlock { Text = sub, Style = (Style)W.FindResource("Sub"), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left };
             sp.Children.Add(st);
             Grid.SetColumn(sp, 1); head.Children.Add(sp);
-            var bp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            for (int i = 0; i < buttons.Length; i++) { if (i > 0) buttons[i].Margin = new Thickness(10, 0, 0, 0); bp.Children.Add(buttons[i]); }
-            Grid.SetColumn(bp, 2); head.Children.Add(bp);
+            if (buttons.Length > 0)
+            {
+                var bp = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+                foreach (var button in buttons) { button.Margin = new Thickness(0, 0, 8, 6); bp.Children.Add(button); }
+                Grid.SetRow(bp, 1); Grid.SetColumnSpan(bp, 2); head.Children.Add(bp);
+            }
             g.Children.Add(head);
             if (!S.ReducedMotion) head.BeginAnimation(UIElement.OpacityProperty, Anim(0, 1, 220));
             return g;
@@ -222,9 +225,6 @@ namespace Kemas
         static Grid HeaderTile(string glyph, string hex)
         {
             var tileHost = new Grid { Width = 52, Height = 52, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
-            var c = (Color)ColorConverter.ConvertFromString(hex);
-            tileHost.Children.Add(new System.Windows.Shapes.Ellipse { Width = 74, Height = 74, Margin = new Thickness(-11), IsHitTestVisible = false,
-                Fill = new RadialGradientBrush(Color.FromArgb(0x38, c.R, c.G, c.B), Color.FromArgb(0, c.R, c.G, c.B)) });
             Border tb; TextBlock ic;
             tileHost.Children.Add(NavTile(glyph, hex, 48, 21, out tb, out ic));
             return tileHost;
@@ -1166,7 +1166,8 @@ namespace Kemas
                     if (!IsAdmin()) { Ask(Tx("Administrator needed", "Perlukan pentadbir"), Tx("The system file check (SFC) needs administrator rights. Open KEMAS as administrator, then run it again.", "Semakan fail sistem (SFC) perlukan hak pentadbir. Buka KEMAS sebagai pentadbir, kemudian jalankan semula."), L.T("admin_run_btn"), "E7EF", false, () => { if (Cleaner.RelaunchAsAdmin()) Application.Current.Shutdown(); }); return; }
                     try { Process.Start(new ProcessStartInfo("cmd.exe", "/k sfc /scannow & echo. & echo DISM check: & DISM /Online /Cleanup-Image /CheckHealth") { UseShellExecute = true }); History.Add("clean", ModTitle("WinHealth"), "SFC + DISM"); } catch { }
                 };
-                list.Children.Add(CheckRow(Tx("System files (SFC and DISM)", "Fail sistem (SFC dan DISM)"), Tx("Checks Windows files and repairs them with Windows' own tools. Runs in a separate window and can take 10 to 20 minutes.", "Menyemak fail Windows dan membaikinya dengan alat Windows sendiri. Berjalan dalam tetingkap berasingan, 10 hingga 20 minit."), true, Tx("Run check", "Jalankan semakan"), sfc));
+                if (AppInfo.IsStore) list.Children.Add(StoreLockCard(Tx("System files (SFC and DISM)", "Fail sistem (SFC dan DISM)")));
+                else list.Children.Add(CheckRow(Tx("System files (SFC and DISM)", "Fail sistem (SFC dan DISM)"), Tx("Checks Windows files and repairs them with Windows' own tools. Runs in a separate window and can take 10 to 20 minutes.", "Menyemak fail Windows dan membaikinya dengan alat Windows sendiri. Berjalan dalam tetingkap berasingan, 10 hingga 20 minit."), true, Tx("Run check", "Jalankan semakan"), sfc));
                 list.Children.Add(CheckRow(Tx("Reliability history", "Sejarah kebolehpercayaan"), Tx("See recent app crashes and Windows errors.", "Lihat ranap apps dan ralat Windows terkini."), true, Tx("Open", "Buka"), () => { try { Process.Start("perfmon.exe", "/rel"); } catch { } }));
                 curMod = modPages["WinHealth"]; foreach (var o in curMod.Children.OfType<UIElement>().Where(c => Grid.GetRow(c) == 1).ToList()) curMod.Children.Remove(o);
                 ModBody(CardOf(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
@@ -1308,9 +1309,8 @@ namespace Kemas
 
         void ModRestore()
         {
-            ModBegin("Restore", Tx("Windows restore points let you roll back system changes. Creating one needs administrator rights; Windows will ask.", "Titik pemulihan Windows membolehkan perubahan sistem dibatalkan. Mencipta satu perlukan hak pentadbir; Windows akan bertanya."),
-                Btn(Tx("System Protection", "Perlindungan Sistem"), false, () => { try { Process.Start("SystemPropertiesProtection.exe"); } catch { } }),
-                Btn(Tx("Create restore point", "Cipta titik pemulihan"), true, () =>
+            var protection = Btn(Tx("System Protection", "Perlindungan Sistem"), false, () => { try { Process.Start("SystemPropertiesProtection.exe"); } catch { } });
+            var create = Btn(Tx("Create restore point", "Cipta titik pemulihan"), true, () =>
                 {
                     Ask(Tx("Create a restore point?", "Cipta titik pemulihan?"), Tx("Windows will ask for administrator permission, then save a restore point named \"KEMAS\". It takes about a minute.", "Windows akan meminta kebenaran pentadbir, kemudian menyimpan titik pemulihan bernama \"KEMAS\". Kira-kira seminit."), Tx("Create", "Cipta"), "E777", false, () =>
                     {
@@ -1323,7 +1323,9 @@ namespace Kemas
                         }
                         catch { Toast(Tx("Cancelled.", "Dibatalkan."), "E7BA"); }
                     });
-                }));
+                });
+            ModBegin("Restore", Tx("Windows restore points let you roll back system changes. Creating one needs administrator rights.", "Titik pemulihan Windows membolehkan perubahan sistem dibatalkan. Mencipta satu perlukan hak pentadbir."),
+                AppInfo.IsStore ? new[] { protection } : new[] { protection, create });
             ModBody(Loading(Tx("Reading restore points...", "Membaca titik pemulihan...")));
             var rows = new List<ModRow>(); bool denied = false;
             ModLoad("Restore", () =>
@@ -1337,7 +1339,9 @@ namespace Kemas
                 var note = Muted(denied ? Tx("Windows only lists restore points to administrators. Open KEMAS as administrator to see them, or use System Protection.", "Windows hanya menyenaraikan titik pemulihan kepada pentadbir. Buka KEMAS sebagai pentadbir, atau guna Perlindungan Sistem.") : rows.Count == 0 ? Tx("No restore points yet. System Protection may be off for drive C:.", "Belum ada titik pemulihan. Perlindungan Sistem mungkin mati untuk cakera C:.") : string.Format(Tx("{0} restore points. Restoring is done from System Protection.", "{0} titik pemulihan. Pemulihan dibuat melalui Perlindungan Sistem."), rows.Count), 12);
                 note.Margin = new Thickness(10, 8, 10, 6);
                 curMod = modPages["Restore"]; foreach (var o in curMod.Children.OfType<UIElement>().Where(c => Grid.GetRow(c) == 1).ToList()) curMod.Children.Remove(o);
-                ModBody(TableCard(dg, note));
+                var table = TableCard(dg, note);
+                if (AppInfo.IsStore) ModBody(Rows(StoreLockCard(Tx("Create restore point", "Cipta titik pemulihan")), table));
+                else ModBody(table);
             });
         }
     }

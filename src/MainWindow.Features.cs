@@ -24,32 +24,20 @@ namespace Kemas
         static string Glyph(string hex) { return ((char)Convert.ToInt32(hex, 16)).ToString(); }
 
         // ================================================================ cleaner rows
+        static bool OptionalClean(CleanTarget t)
+        {
+            return Cleaner.ManualOnly(t);
+        }
         void BuildCleanerRows()
         {
             targets = Cleaner.CreateTargets();
             var list = E<StackPanel>("CleanList");
             list.Children.Clear();
+            var optional = E<StackPanel>("CleanAdvancedList");
+            optional.Children.Clear();
             var sel = S.CleanSelection;
-            bool deepHeader = false;
             foreach (var t in targets)
             {
-                if (!deepHeader && Cleaner.IsDeep(t))
-                {
-                    deepHeader = true;
-                    var head = new StackPanel { Margin = new Thickness(4, 14, 0, 12) };
-                    var hl = new StackPanel { Orientation = Orientation.Horizontal };
-                    hl.Children.Add(new TextBlock { Text = Glyph("E945"), FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 15, Foreground = Hex("#9C8BFF"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
-                    var ht = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold };
-                    ht.SetResourceReference(TextBlock.TextProperty, "L_deep_head");
-                    ht.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-                    hl.Children.Add(ht);
-                    head.Children.Add(hl);
-                    var hd = new TextBlock { FontSize = 14, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
-                    hd.SetResourceReference(TextBlock.TextProperty, "L_deep_head_d");
-                    hd.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                    head.Children.Add(hd);
-                    list.Children.Add(head);
-                }
                 var row = new Border { Padding = new Thickness(0, 11, 0, 11), BorderThickness = new Thickness(0, 0, 0, 1) };
                 row.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
                 var g = new Grid();
@@ -72,14 +60,7 @@ namespace Kemas
                 mid.Children.Add(cb); mid.Children.Add(desc);
                 if (lockedRow)
                 {
-                    var ab = new Button { Content = L.T("admin_run_btn"), Margin = new Thickness(30, 6, 0, 0), Padding = new Thickness(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Left, FontSize = 14 };
-                    ab.Click += (s2, e2) =>
-                    {
-                        if (MessageBox.Show(L.T("admin_run_q"), "KEMAS", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-                        if (Cleaner.RelaunchAsAdmin()) Application.Current.Shutdown();
-                        else MessageBox.Show(L.T("admin_run_fail"), "KEMAS", MessageBoxButton.OK, MessageBoxImage.Information);
-                    };
-                    mid.Children.Add(ab);
+                    mid.Children.Add(StoreLockCard(null, true));
                 }
                 Grid.SetColumn(mid, 1); g.Children.Add(mid);
                 var right = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 0), MinWidth = 110 };
@@ -94,8 +75,9 @@ namespace Kemas
                 cb.Tag = row;
                 targetChecks[t.Key] = cb;
                 targetSizes[t.Key] = size;
-                list.Children.Add(row);
+                (OptionalClean(t) ? optional : list).Children.Add(row);
             }
+            E<Expander>("CleanAdvanced").IsExpanded = targets.Any(t => OptionalClean(t) && targetChecks[t.Key].IsChecked == true);
         }
 
         void SetTargetSize(CleanTarget t)
@@ -112,9 +94,11 @@ namespace Kemas
             if (targets == null) return;
             long sum = 0; int n = 0;
             foreach (var t in targets) if (targetChecks[t.Key].IsChecked == true) { sum += t.Size; n++; }
-            TB("SelTotal").Text = string.Format(L.T("selected_total"), Fmt.Size(sum));
+            TB("SelTotal").FontSize = homeScanState == 2 ? 36 : 20;
+            TB("SelTotal").TextWrapping = TextWrapping.Wrap;
+            TB("SelTotal").Text = homeScanState == 2 ? string.Format(L.T("selected_total"), Fmt.Size(sum)) : L.T("home_estimate_unavailable");
             TB("SelCount").Text = string.Format(L.T("selected_count"), n, targets.Count);
-            bool allStd = targets.Where(t => !Cleaner.IsDeep(t)).All(t => targetChecks[t.Key].IsChecked == true);
+            bool allStd = targets.Where(t => !OptionalClean(t) && targetChecks[t.Key].IsEnabled).All(t => targetChecks[t.Key].IsChecked == true);
             BT("BtnSelAll").Content = allStd ? L.T("select_none") : L.T("select_all");
         }
 
@@ -131,6 +115,7 @@ namespace Kemas
             scanned = true; junkTotal = targets.Sum(t => t.Size); lastScanAt = at;
             TB("JunkText").Text = Fmt.Size(junkTotal);
             TB("JunkSub").Text = string.Format(Tx("From the scan at {0}", "Daripada imbasan pada {0}"), at.ToString("HH:mm"));
+            homeScanState = 2; RefreshHomeScan();
             UpdateSelectedTotal(); UpdateHealth();
             return true;
         }
@@ -139,6 +124,7 @@ namespace Kemas
         void StartScan(bool show = false)
         {
             if (busy) { Toast(L.T("please_wait"), "E916"); return; }
+            homeScanState = 1; RefreshHomeScan();
             TB("JunkText").Text = "...";
             TB("JunkSub").Text = L.T("scanning");
             foreach (var t in targets) targetSizes[t.Key].Text = L.T("scanning_short");
@@ -193,6 +179,8 @@ namespace Kemas
                 TB("JunkText").Text = Fmt.Size(junkTotal);
                 TB("JunkSub").Text = string.Format(L.T("across"), targets.Count);
                 lastScanAt = DateTime.Now;
+                homeScanState = !cancelFlag && err == null && measured.Count == targets.Count ? 2 : 3;
+                RefreshHomeScan();
                 if (show) { EngStage("analyze"); OvStep(Tx("Evaluating cleanup opportunities...", "Menilai peluang pembersihan...")); }
                 RecordHealthDay();
                 UpdateSelectedTotal();
@@ -231,7 +219,7 @@ namespace Kemas
             var sel = targets.Where(t => targetChecks[t.Key].IsChecked == true).ToList();
             bool trim = smart && S.TrimRamOnSmart;
             if (sel.Count == 0 && !trim) { Toast(L.T("nothing_ticked"), "E7BA"); return; }
-            if (!S.ConfirmClean) { StartClean(sel, trim); return; }
+            if (!S.ConfirmClean && !sel.Any(OptionalClean)) { StartClean(sel, trim); return; }
             string names = string.Join(", ", sel.Select(t => L.T("t_" + t.Key)));
             string msg = string.Format(L.T("confirm_clean_d"), names);
             if (trim) msg += " " + L.T("confirm_trim");
@@ -247,25 +235,20 @@ namespace Kemas
         public void RequestDeepClean()
         {
             if (busy) { Toast(L.T("please_wait"), "E916"); return; }
-            // everything except the Windows Update download cache (it can break an update that is installing)
-            foreach (var t in targets) targetChecks[t.Key].IsChecked = t.Key != "winupdate" && !Cleaner.StoreLocked(t.Key);
-            var sel = targets.Where(t => targetChecks[t.Key].IsChecked == true).ToList();
-            string msg = L.T("deep_confirm_d");
-            if (System.IO.Directory.Exists(Cleaner.WinOld)) msg += "\n\n" + L.T("deep_confirm_winold");
-            if (Cleaner.BrowserRunning()) msg += "\n\n" + L.T("confirm_browser");
-            msg += "\n\n" + L.T("known_wall");
-            msg += "\n\n" + L.T("confirm_safe");
-            Ask(L.T("deep_confirm"), msg, L.T("deep_go"), "E945", false, () => StartClean(sel, S.TrimRamOnSmart));
+            Go("NavClean");
+            var advanced = E<Expander>("CleanAdvanced");
+            advanced.IsExpanded = true;
+            advanced.BringIntoView();
         }
 
         // ================================================================ what's new
         static readonly string[][] WhatsNewItems =
         {
-            new[] { "E713", "w41a" },   // settings redesign
-            new[] { "E790", "w41b" },   // icon set + motion
-            new[] { "E793", "w41c" },   // follows Windows theme
-            new[] { "E721", "w41d" },   // scan sheet
-            new[] { "E945", "w41e" },   // faster
+            new[] { "E80F", "w411home" },
+            new[] { "E721", "w411scan" },
+            new[] { "E777", "w411undo" },
+            new[] { "E713", "w411safe" },
+            new[] { "E72E", "w411store" },
         };
 
         /// Returns true when the welcome screen was opened (first run).
@@ -391,6 +374,7 @@ namespace Kemas
             int i = 0;
             foreach (var it in WhatsNewItems)
             {
+                if (it[1] == "w411store" && !AppInfo.IsStore) continue;
                 var row = new Grid { Margin = new Thickness(0, 12, 0, 0), Opacity = S.ReducedMotion ? 1 : 0 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition());
@@ -707,6 +691,7 @@ namespace Kemas
                 var a = h.Undo.Substring(8).Split('|');
                 var item = Startup.List().FirstOrDefault(x => x.Name == a[0]);
                 if (item == null) { Toast(L.T("startup_fail_item"), "E7BA"); return; }
+                if (item.StoreAdminLocked) { ShowStoreAdminInfo(); return; }
                 bool want = a.Length > 1 && a[1] == "1";
                 try
                 {
@@ -818,7 +803,7 @@ namespace Kemas
                     {
                         string detail = tt.IsDns ? L.T("refreshed") : string.Format(L.T("freed_x"), Fmt.Size(rr.Freed));
                         if (rr.State == ItemState.Skipped) detail = L.T("skipped");
-                        SetOvItem(tt.Key, rr.State == ItemState.Done && rr.Locked > 0 ? ItemState.Done : rr.State, detail);
+                        SetOvItem(tt.Key, rr.State, detail);
                         OvProgress(k * 100.0 / total);
                         TB("EngFound").Text = Fmt.Size(soFar);
                         SetTargetSize(tt);
@@ -1181,6 +1166,7 @@ namespace Kemas
                 var item = fe.DataContext as StartupItem;
                 var cb = fe as CheckBox;
                 if (item == null || cb == null) return;
+                if (item.StoreAdminLocked) { cb.IsChecked = item.Enabled; ShowStoreAdminInfo(); return; }
                 bool want = !item.Enabled;
                 try
                 {
@@ -1288,7 +1274,13 @@ namespace Kemas
                 if (lastFolder != null) { var lf = lastFolder; Ui(() => SetOvItem("org_" + lf, ItemState.Done, L.T("done_word"))); }
             }, () =>
             {
-                if (res == null) res = new OrgOutcome();
+                if (res == null)
+                {
+                    ShowDone(L.T("org_failed"), L.T("err_undo_record"), 0, true, L.T("files_tidied"),
+                        new List<Tuple<string, string>>(), new List<Tuple<string, bool>> { Tuple.Create(L.T("err_undo_record"), true) }, "error");
+                    RefreshHistory();
+                    return;
+                }
                 foreach (var g in groups)
                 {
                     int bad = res.Skipped.Count(s => g.Any(x => s.StartsWith(x.File + "|")));
@@ -1311,6 +1303,7 @@ namespace Kemas
 
         void RequestUndo()
         {
+            if (busy) { Toast(L.T("please_wait"), "E916"); return; }
             var f = Organizer.LastUndoFile();
             if (f == null) { Ask(L.T("nothing_undo"), L.T("nothing_undo_d"), "OK", "E946", false, null); return; }
             int n = Organizer.UndoCount(f);
@@ -1324,14 +1317,22 @@ namespace Kemas
                     res = Organizer.Undo(f, (i, total) => { if (i % 3 == 0 || i == total) Ui(() => OvProgress(i * 100.0 / total)); });
                 }, () =>
                 {
-                    if (res == null) res = new OrgOutcome();
-                    SetOvItem("undo", res.Skipped.Count > 0 ? ItemState.Partial : ItemState.Done, string.Format(L.T("restored_n"), res.Moved));
+                    if (res == null)
+                    {
+                        SetOvItem("undo", ItemState.Skipped, L.T("undo_retry_body"));
+                        ShowDone(L.T("undo_incomplete"), L.T("undo_retry_body"), 0, true, L.T("files_restored"),
+                            new List<Tuple<string, string>>(), new List<Tuple<string, bool>> { Tuple.Create(L.T("undo_retry_body"), true) }, "error");
+                        RefreshHistory();
+                        return;
+                    }
+                    bool pending = res.UndoFile != null || res.Skipped.Count > 0;
+                    SetOvItem("undo", pending ? ItemState.Partial : ItemState.Done, string.Format(L.T("restored_n"), res.Moved));
                     var notes = res.Skipped.Take(25).Select(s => { var a = s.Split('|'); return Tuple.Create(a[0] + ": " + NoteText(a.Length > 1 ? a[1] : ""), true); }).ToList();
                     var chips = new List<Tuple<string, string>> { Tuple.Create(string.Format(L.T("chip_restored"), res.Moved), "good") };
                     if (res.Skipped.Count > 0) chips.Add(Tuple.Create(string.Format(L.T("chip_skipped"), res.Skipped.Count), "warn"));
-                    ShowDone(L.T("undo_done"), L.T("undo_done_sub"), res.Moved, true, L.T("files_restored"), chips, notes);
+                    ShowDone(L.T(pending ? "undo_incomplete" : "undo_done"), L.T(pending ? "undo_retry_body" : "undo_done_sub"), res.Moved, true, L.T("files_restored"), chips, notes, pending ? "partial" : "done");
                     Log(string.Format(L.T("restored_n"), res.Moved));
-                    History.MarkUndone("org:" + f);
+                    if (!pending) History.MarkUndone("org:" + f);
                     History.Add("undo", L.T("hist_undo_org"), string.Format(L.T("restored_n"), res.Moved));
                     RefreshHistory();
                 });
@@ -1406,6 +1407,8 @@ namespace Kemas
                 startupItems = items;
                 startupLoaded = true;
                 E<ItemsControl>("StartupList").ItemsSource = items;
+                var startupLock = E<ContentControl>("StartupStoreLock");
+                startupLock.Content = items.Any(it => it.StoreAdminLocked) ? StoreLockCard() : null;
                 UpdateStartupSummary();
             });
         }

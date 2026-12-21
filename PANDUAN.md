@@ -31,26 +31,12 @@ Nota:
 
 KEMAS semak `https://api.github.com/repos/AmzSyafxProject/KEMAS/releases/latest` ketika dibuka, dan bila pengguna tekan "Check for updates".
 
-### Setup sekali sahaja (sudah ditetapkan: `AmzSyafxProject/KEMAS`)
-1. Di GitHub, buat repo baharu bernama **KEMAS** (mesti **Public**, nama tepat).
-2. Buat release pertama: tag **`v3.0.1`**, upload `KEMAS.exe` dan `KEMAS.exe.sha256` dari pakej ini, kemudian Publish.
-
-### Setiap kali nak release versi baharu
-1. Naikkan nombor versi (contoh 3.0.0 → 3.1.0) dan build `KEMAS.exe`. Minta Claude, atau ubah `AppInfo.Version` dan `AssemblyVersion` dalam kod.
-2. Buat fail hash (dalam PowerShell):
-   ```powershell
-   (Get-FileHash .\KEMAS.exe -Algorithm SHA256).Hash.ToLower() | Out-File -Encoding ascii KEMAS.exe.sha256
-   ```
-3. Di GitHub: **Releases → Draft a new release**
-   - Tag: `v3.1.0` (mesti lebih tinggi daripada versi semasa)
-   - Title: `KEMAS 3.1.0`
-   - Notes: senarai perubahan. Teks ni dipaparkan dalam apps pengguna.
-   - Upload **dua fail**: `KEMAS.exe` dan `KEMAS.exe.sha256` (nama mesti tepat)
-   - Jangan tanda "pre-release", kemudian tekan **Publish**.
-4. Selesai. Semua pengguna akan nampak "Update available". Bila mereka tekan **Update now**, KEMAS:
-   - muat turun fail baharu,
-   - semak SHA-256 dan pastikan ia program Windows yang sah,
-   - tukar fail, kemudian restart sendiri.
+### Setiap release desktop
+1. Samakan versi dalam `src/Core.cs`, `src/App.cs`, `res` dan `installer/setup.rc`. Kemas kini `CHANGELOG.md` serta senarai **Apa yang baharu** dalam BM dan English.
+2. Bina dan uji pada Windows. Untuk auto-update, bina dan tandatangani executable dengan kunci release sedia ada pada komputer dipercayai. Jangan muat naik atau kongsi kunci.
+3. Release biasa mesti ada `KEMAS.exe`, `KEMAS.exe.sha256` dan `KEMAS.exe.sig` yang sepadan. Sertakan `KEMAS-Setup.exe` dan checksum installer jika disediakan. GitHub auto-updater tidak menerima pakej tanpa tandatangan yang sah.
+4. Jika baru menerbitkan kod sumber, gunakan pre-release dan nyatakan tiada installer atau auto-update. Jangan gantikan release stabil bertandatangan dengan fail yang belum ditandatangani.
+5. Penerbitan MSIX di Microsoft Store dibuat berasingan melalui Partner Center.
 
 ## 3. Install untuk client
 

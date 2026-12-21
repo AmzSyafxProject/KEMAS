@@ -1,0 +1,50 @@
+name: Build KEMAS Store candidate
+on:
+  push:
+    branches: [design/kemas-ui-refresh, main]
+    paths: ['.github/workflows/kemas-store-candidate.yml', 'src/**', 'store/**']
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: windows-2022
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and validate candidate
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $core = Get-Content src\Core.cs -Raw
+          if ($core -notmatch 'public const string Version = "([0-9]+\.[0-9]+\.[0-9]+)"') { throw 'Cannot read KEMAS release version' }
+          $candidate = $Matches[1]
+          $v = "$candidate.0"
+          $fx = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
+          $sdk = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $pack = Get-ChildItem $sdk -Recurse -Filter makeappx.exe | Where-Object { $_.Directory.Name -eq 'x64' } | Sort-Object FullName -Descending | Select-Object -First 1
+          if (!$pack) { throw 'Microsoft SDK packaging tool not found' }
+          $refs = 'mscorlib','System','System.Core','System.Xaml','System.Xml','System.Runtime.Serialization','System.Windows.Forms','System.Drawing','System.Management','WindowsBase','PresentationCore','PresentationFramework' | ForEach-Object { "/r:$fx\$_.dll" }
+          (Get-Content res\app.manifest -Raw).Replace('requireAdministrator','asInvoker') | Set-Content -Encoding UTF8 candidate.manifest
+          New-Item -ItemType Directory layout, output | Out-Null
+          Copy-Item store\Assets layout\Assets -Recurse
+          (Get-Content store\AppxManifest.template.xml -Raw).Replace('@VERSION@',$v) | Set-Content -Encoding UTF8 layout\AppxManifest.xml
+          $src = @(Get-ChildItem src\*.cs | ForEach-Object FullName)
+          $res = '/resource:src\Main.xaml,Main.xaml','/resource:src\Scene.xaml,Scene.xaml','/resource:res\kemas.ico,kemas.ico'
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /platform:x64 /win32manifest:candidate.manifest /win32icon:res\kemas.ico /out:layout\KEMAS.exe @refs @res @src
+          if ($LASTEXITCODE) { throw 'Store executable build failed' }
+          if ((Get-Item layout\KEMAS.exe).VersionInfo.FileVersion -ne $v) { throw 'Executable version mismatch' }
+          $file = "output\KEMAS-$v-x64.msix"
+          & $pack.FullName pack /d layout /p $file /o
+          if ($LASTEXITCODE) { throw 'MSIX packaging or validation failed' }
+          & $pack.FullName unpack /p $file /d verify /o
+          if ($LASTEXITCODE) { throw 'MSIX verification unpack failed' }
+          [xml]$manifest = Get-Content verify\AppxManifest.xml
+          if ($manifest.Package.Identity.Version -ne $v -or $manifest.Package.Identity.Name -ne 'AMZProjectunity.KEMAS') { throw 'MSIX identity mismatch' }
+          (Get-FileHash -Algorithm SHA256 $file).Hash | Set-Content -Encoding ASCII "$file.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KEMAS-Store-candidate-awaiting-certification
+          path: output/*
+          if-no-files-found: error

@@ -1,0 +1,164 @@
+name: KEMAS Windows UI preview
+on:
+  push:
+    branches: [design/kemas-ui-refresh, main]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and render Windows WPF
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory output | Out-Null
+          $fx = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
+          if (!(Test-Path "$fx\PresentationFramework.dll")) { throw "Missing .NET 4.8 WPF references" }
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
+          $refs = 'mscorlib','System','System.Core','System.Xaml','System.Xml','System.Runtime.Serialization','System.Windows.Forms','System.Drawing','System.Management','WindowsBase','PresentationCore','PresentationFramework' | ForEach-Object { "/r:$fx\$_.dll" }
+          $src = @(Get-ChildItem src\*.cs | ForEach-Object FullName)
+          $res = '/resource:src\Main.xaml,Main.xaml','/resource:src\Scene.xaml,Scene.xaml','/resource:res\kemas.ico,kemas.ico'
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /out:output\KEMAS-Preview.exe @refs @res @src
+          if ($LASTEXITCODE) { throw 'Windows build failed' }
+          (Get-FileHash -Algorithm SHA256 'output\KEMAS-Preview.exe').Hash | Set-Content -Encoding ASCII output\KEMAS-Preview.exe.sha256
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /out:output\KEMAS-Setup-preview.exe @refs /resource:installer\logo.png,logo.png /resource:output\KEMAS-Preview.exe,KEMAS.exe /resource:output\KEMAS-Preview.exe.sha256,KEMAS.exe.sha256 installer\Setup.cs
+          if ($LASTEXITCODE) { throw 'Installer build failed' }
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:exe /main:T /out:EngineTests.exe @refs @res @src tests\EngineTest.cs
+          if ($LASTEXITCODE) { throw 'Engine tests failed to build' }
+          & .\EngineTests.exe
+          if ($LASTEXITCODE) { throw 'Engine regression tests failed' }
+          @'
+          using System;
+          using System.IO;
+          using System.Windows;
+          using System.Windows.Controls;
+          using System.Windows.Media;
+          using System.Windows.Media.Imaging;
+          using System.Windows.Threading;
+          namespace Kemas {
+            internal static class PreviewCapture {
+              [STAThread]
+              public static void Main(string[] args) {
+                bool store = args.Length > 0 && args[0] == "--store-preview";
+                if (store) typeof(AppInfo).GetField("IsStore", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).SetValue(null, true);
+                if (Cleaner.StoreLocked("wintemp") != store || Cleaner.StoreLocked("usertemp")) throw new InvalidOperationException("Wrong cleanup edition gates.");
+                var app = new Application();
+                try {
+                  foreach (var mode in new[] { "light", "dark" }) {
+                    Settings.Current = Settings.Load();
+                    Settings.Current.Theme = mode;
+                    Settings.Current.Language = mode == "dark" ? "ms" : "en";
+                    Settings.Current.ReducedMotion = true;
+                    Settings.Current.ScanOnStart = false;
+                    L.Set(Settings.Current.Language);
+                    var main = new MainWin();
+                    main.Build();
+                    var w = main.W;
+                    app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    var cases = store ? new[] { "Clean:1200", "Startup:1200", "WinHealth:1200", "Restore:1200" } : new[] { "Clean:1200" };
+                    var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    foreach (var route in cases) {
+                      var pair = route.Split(':');
+                      var name = pair[0];
+                      var width = int.Parse(pair[1]);
+                      var height = width == 900 ? 650 : 800;
+                      w.Width = width; w.Height = height;
+                      typeof(MainWin).GetMethod("AutoCompact", flags).Invoke(main, new object[] { (double)width });
+                      typeof(MainWin).GetMethod("ApplyDensity", flags).Invoke(main, new object[] { (double)height });
+                      typeof(MainWin).GetMethod("Go", flags).Invoke(main, new object[] { "Nav" + name });
+                      var root = (FrameworkElement)w.Content;
+                      root.Width = width; root.Height = height;
+                      ((Panel)root).Background = w.Background;
+                      root.Measure(new Size(width, height));
+                      root.Arrange(new Rect(0, 0, width, height));
+                      root.UpdateLayout();
+                      w.Dispatcher.Invoke(DispatcherPriority.Background, new Action(() => { }));
+                      var page = typeof(MainWin).GetField("currentPage", flags);
+                      if (page == null || (string)page.GetValue(main) != "Page" + name) throw new InvalidOperationException("Navigation did not open " + name);
+                      if (name == "Dash") {
+                        var start = (System.Windows.Controls.TextBlock)w.FindName("HomeScanTitle");
+                        if (start == null || string.IsNullOrWhiteSpace(start.Text)) throw new InvalidOperationException("Home scan empty state missing");
+                      }
+                      if (name == "Clean") {
+                        var optional = (System.Windows.Controls.Expander)w.FindName("CleanAdvanced");
+                        if (optional == null || optional.IsExpanded) throw new InvalidOperationException("Advanced cleanup should be collapsed initially");
+                      }
+                      if (name == "Clean" && store) {
+                        var row = (System.Windows.Controls.StackPanel)w.FindName("CleanList");
+                        System.Windows.Controls.Border band = null;
+                        var queue = new System.Collections.Generic.Queue<DependencyObject>();
+                        queue.Enqueue(row);
+                        while (queue.Count > 0 && band == null) {
+                          var item = queue.Dequeue();
+                          var border = item as System.Windows.Controls.Border;
+                          if (border != null && border.Name == "StoreLockStripe") { band = border; break; }
+                          foreach (var child in LogicalTreeHelper.GetChildren(item)) if (child is DependencyObject) queue.Enqueue((DependencyObject)child);
+                        }
+                        if (band == null) throw new InvalidOperationException("Store lock stripe missing.");
+                        var motion = typeof(MainWin).GetMethod("SetStripeMotion", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                        var offset = ((DrawingBrush)band.Background).Transform as TranslateTransform;
+                        motion.Invoke(null, new object[] { band, true });
+                        if (!offset.HasAnimatedProperties) throw new InvalidOperationException("Store lock zebra animation did not start.");
+                        motion.Invoke(null, new object[] { band, false });
+                        if (offset.HasAnimatedProperties) throw new InvalidOperationException("Store lock zebra animation did not stop.");
+                        Console.WriteLine("PASS Store zebra animates and stops on demand");
+                      }
+                      var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                      bitmap.Render(root);
+                      if (name == "Clean") {
+                        typeof(MainWin).GetMethod("ShowWhatsNew", flags).Invoke(main, null);
+                        var version = (System.Windows.Controls.TextBlock)w.FindName("WnVersion");
+                        var list = (System.Windows.Controls.StackPanel)w.FindName("WnList");
+                        if (!object.Equals(version.Text, "v" + AppInfo.Version) || list.Children.Count != (store ? 5 : 4))
+                          throw new InvalidOperationException("Incorrect version or edition-specific update notes.");
+                        if (!L.T("w411home_t").Contains(mode == "dark" ? "Utama" : "Home"))
+                          throw new InvalidOperationException("What's New translations did not follow the current language.");
+                        ((System.Windows.Controls.Grid)w.FindName("WhatsNewLayer")).Visibility = Visibility.Collapsed;
+                        Console.WriteLine("PASS localized What's New matches the installed version and edition");
+                      }
+                      if (store && name == "Clean") {
+                        typeof(MainWin).GetMethod("ShowStoreAdminInfo", flags).Invoke(main, null);
+                        var dialog = (System.Windows.Controls.Grid)w.FindName("DialogLayer");
+                        if (dialog.Visibility != Visibility.Visible) throw new InvalidOperationException("Store guidance did not open.");
+                        var primary = (System.Windows.Controls.Button)w.FindName("BtnDialogYes");
+                        if (!object.Equals(primary.Content, L.T("store_lock_github"))) throw new InvalidOperationException("Store guidance must point to the installer.");
+                        dialog.BeginAnimation(UIElement.OpacityProperty, null);
+                        dialog.Opacity = 1;
+                        var card = (System.Windows.FrameworkElement)w.FindName("DialogCard");
+                        var scale = card.RenderTransform as ScaleTransform;
+                        if (scale != null) { scale.BeginAnimation(ScaleTransform.ScaleXProperty, null); scale.BeginAnimation(ScaleTransform.ScaleYProperty, null); scale.ScaleX = 1; scale.ScaleY = 1; }
+                        root.UpdateLayout();
+                        var dialogShot = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                        dialogShot.Render(root);
+                        var dialogPng = new PngBitmapEncoder();
+                        dialogPng.Frames.Add(BitmapFrame.Create(dialogShot));
+                        using (var stream = File.Create(Path.Combine("output", "KEMAS-Store-Options-" + mode + ".png"))) dialogPng.Save(stream);
+                        dialog.Visibility = Visibility.Collapsed;
+                        Console.WriteLine("PASS Store guidance dialog offers the official installer; no elevation attempted");
+                      }
+                      var png = new PngBitmapEncoder();
+                      png.Frames.Add(BitmapFrame.Create(bitmap));
+                      using (var stream = File.Create(Path.Combine("output", (store ? "KEMAS-Store-" : "KEMAS-") + name + "-" + mode + ".png"))) png.Save(stream);
+                    }
+                  }
+                } catch (Exception e) { Console.Error.WriteLine(e); Environment.Exit(1); }
+                Environment.Exit(0);
+              }
+            }
+          }
+          '@ | Set-Content -Encoding UTF8 PreviewCapture.cs
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:exe /main:Kemas.PreviewCapture /out:PreviewCapture.exe @refs @res @src PreviewCapture.cs
+          if ($LASTEXITCODE) { throw 'Screenshot harness compile failed' }
+          & .\PreviewCapture.exe
+          if ($LASTEXITCODE) { throw 'Desktop screenshot render failed' }
+          & .\PreviewCapture.exe --store-preview
+          if ($LASTEXITCODE) { throw 'Store screenshot render failed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KEMAS-Windows-UI-preview
+          path: output/*.png
+          if-no-files-found: error

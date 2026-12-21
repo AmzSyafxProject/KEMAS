@@ -64,25 +64,25 @@ namespace Kemas
             IsDark = dark;
             if (dark)
             {
-                r["BgBrush"] = B("#111522"); r["SideBrush"] = new LinearGradientBrush(C("#171D2E"), C("#121726"), 90); r["CardBrush"] = B("#191F30"); r["LineBrush"] = B("#30394D");
-                r["TextBrush"] = B("#F4F6FC"); r["MutedBrush"] = B("#A4AEC2"); r["HoverBrush"] = B("#222B40"); r["SelectBrush"] = B("#26324D"); r["NavSelBrush"] = B("#22335A"); r["NavActiveBrush"] = B("#2F63E6"); r["SideTextBrush"] = B("#C5CCDC"); r["AccentTextBrush"] = B("#8DB0FF");
-                r["GhostBrush"] = B("#222B40"); r["TrackBrush"] = B("#30394D"); r["BoxBrush"] = B("#4A5570"); r["InputBrush"] = B("#222B40");
-                r["ThumbBrush"] = B("#3A4560"); r["AltRowBrush"] = B("#1C2335"); r["DialogBrush"] = B("#191F30"); r["OverlayBrush"] = B("#D9111522");
-                r["IconTile"] = B("#22315A"); r["HeroText"] = B("#F4F6FC"); r["HeroMuted"] = B("#A4AEC2");
-                r["HeroBrush"] = B("#191F30"); r["RingGlow"] = B("#00000000");
+                r["BgBrush"] = B("#121419"); r["SideBrush"] = B("#171A21"); r["CardBrush"] = B("#1B1F27"); r["LineBrush"] = B("#333B49");
+                r["TextBrush"] = B("#F2F5FA"); r["MutedBrush"] = B("#B0BBCB"); r["HoverBrush"] = B("#252B36"); r["SelectBrush"] = B("#293450"); r["NavSelBrush"] = B("#273451"); r["NavActiveBrush"] = B("#8096F2"); r["SideTextBrush"] = B("#CBD3E1"); r["AccentTextBrush"] = B("#AAB9FF");
+                r["GhostBrush"] = B("#242A35"); r["TrackBrush"] = B("#333B49"); r["BoxBrush"] = B("#68758D"); r["InputBrush"] = B("#202530");
+                r["ThumbBrush"] = B("#4E5A6F"); r["AltRowBrush"] = B("#20252E"); r["DialogBrush"] = B("#1B1F27"); r["OverlayBrush"] = B("#D9121419");
+                r["IconTile"] = B("#2C3756"); r["HeroText"] = B("#F2F5FA"); r["HeroMuted"] = B("#B0BBCB");
+                r["HeroBrush"] = B("#1B1F27"); r["RingGlow"] = B("#00000000");
                 r["AuroraA"] = B("#00000000"); r["AuroraB"] = B("#00000000"); r["AuroraC"] = B("#00000000");
-                r["ScrimBrush"] = B("#B80B0F1A"); r["CardHoverLine"] = B("#41507A"); r["SideMica"] = new LinearGradientBrush(C("#B3171D2E"), C("#99121726"), 90); r["EngText"] = H("#7FE3FF", "#4A93FF");
+                r["ScrimBrush"] = B("#B80B0F1A"); r["CardHoverLine"] = B("#536180"); r["SideMica"] = B("#E6171A21"); r["EngText"] = H("#7FE3FF", "#4A93FF");
             }
             else
             {
-                r["BgBrush"] = B("#F5F6FA"); r["SideBrush"] = new LinearGradientBrush(C("#FBFCFF"), C("#EFF4FE"), 90); r["CardBrush"] = B("#FFFFFF"); r["LineBrush"] = B("#E8EBF2");
-                r["TextBrush"] = B("#172033"); r["MutedBrush"] = B("#788195"); r["HoverBrush"] = B("#F0F2F7"); r["SelectBrush"] = B("#EAF0FE"); r["NavSelBrush"] = B("#EBF1FF"); r["NavActiveBrush"] = B("#3978F6"); r["SideTextBrush"] = B("#3B4559"); r["AccentTextBrush"] = B("#2B63E3");
-                r["GhostBrush"] = B("#F0F2F7"); r["TrackBrush"] = B("#E8EBF2"); r["BoxBrush"] = B("#C9CFDC"); r["InputBrush"] = B("#FFFFFF");
-                r["ThumbBrush"] = B("#D3D8E3"); r["AltRowBrush"] = B("#F7F8FB"); r["DialogBrush"] = B("#FFFFFF"); r["OverlayBrush"] = B("#99172033");
-                r["IconTile"] = B("#EAF0FE"); r["HeroText"] = B("#172033"); r["HeroMuted"] = B("#788195");
+                r["BgBrush"] = B("#F1F3F6"); r["SideBrush"] = B("#E8ECF2"); r["CardBrush"] = B("#FFFFFF"); r["LineBrush"] = B("#D4DCE7");
+                r["TextBrush"] = B("#172033"); r["MutedBrush"] = B("#536077"); r["HoverBrush"] = B("#E9EDF4"); r["SelectBrush"] = B("#E2E9FA"); r["NavSelBrush"] = B("#DFE7FC"); r["NavActiveBrush"] = B("#3958CA"); r["SideTextBrush"] = B("#3C4A62"); r["AccentTextBrush"] = B("#304BB0");
+                r["GhostBrush"] = B("#EDF0F5"); r["TrackBrush"] = B("#DDE3ED"); r["BoxBrush"] = B("#8997AF"); r["InputBrush"] = B("#FFFFFF");
+                r["ThumbBrush"] = B("#A6B2C5"); r["AltRowBrush"] = B("#F4F6F9"); r["DialogBrush"] = B("#FFFFFF"); r["OverlayBrush"] = B("#A5172033");
+                r["IconTile"] = B("#E3EAFB"); r["HeroText"] = B("#172033"); r["HeroMuted"] = B("#536077");
                 r["HeroBrush"] = B("#FFFFFF"); r["RingGlow"] = B("#00000000");
                 r["AuroraA"] = B("#00000000"); r["AuroraB"] = B("#00000000"); r["AuroraC"] = B("#00000000");
-                r["ScrimBrush"] = B("#B8E9EDF5"); r["CardHoverLine"] = B("#C9D5F0"); r["SideMica"] = new LinearGradientBrush(C("#B8FBFCFF"), C("#A6EFF4FE"), 90); r["EngText"] = H("#14A5D8", "#2B63E3");
+                r["ScrimBrush"] = B("#B8E9EDF5"); r["CardHoverLine"] = B("#A9B8D5"); r["SideMica"] = B("#E8E8ECF2"); r["EngText"] = H("#14A5D8", "#2B63E3");
             }
         }
 

@@ -83,12 +83,9 @@ namespace Kemas
             string[] c; if (CoreNav.TryGetValue(nav, out c)) return Tx(c[3], c[4]);
             string[] d; return ModDesc.TryGetValue(nav.Substring(3), out d) ? Tx(d[0], d[1]) : "";
         }
-        Dictionary<string, string> Hidden = new Dictionary<string, string>();
         Cat CatOf(string nav)
         {
-            if (cats == null) return null;
-            string h; if (Hidden.TryGetValue(nav, out h)) return cats.First(c => c.Id == h);
-            return cats.FirstOrDefault(c => c.Landing == nav || c.Items.Contains(nav));
+            return cats == null ? null : cats.FirstOrDefault(c => c.Landing == nav || c.Items.Contains(nav));
         }
         void Go(string nav) { var r = E<RadioButton>(nav); if (r.IsChecked == true) ShowPage(nav); else r.IsChecked = true; }
 
@@ -97,38 +94,46 @@ namespace Kemas
         {
             cats = new List<Cat>
             {
-                new Cat { Id = "ov", Color = "#7C5CFF", Glyph = "E95E", En = "Overview", Ms = "Ringkasan", Items = new[] { "NavHealth", "NavDoctor" } },
-                new Cat { Id = "cl", Color = "#F0466B", Glyph = "E74D", En = "Cleanup", Ms = "Pembersihan", Landing = "NavHubClean", Items = new[] { "NavHubClean", "NavClean", "NavDeepApp", "NavDupes", "NavLarge" } },
-                new Cat { Id = "pf", Color = "#0EA5E9", Glyph = "EC4A", En = "Performance", Ms = "Prestasi", Landing = "NavHubPerf", Items = new[] { "NavPerf", "NavStartup", "NavBackground", "NavGame" } },
+                new Cat { Id = "cl", Color = "#F0466B", Glyph = "E74D", En = "Cleanup", Ms = "Pembersihan", Landing = "NavHubClean", Items = new[] { "NavClean", "NavDeepApp", "NavBrowser", "NavResidual" } },
+                new Cat { Id = "fi", Color = "#6081E7", Glyph = "E8B7", En = "Files", Ms = "Fail", Landing = "NavOrg", Items = new[] { "NavDupes", "NavLarge", "NavDownloads", "NavEmpty" } },
                 new Cat { Id = "st", Color = "#5B5BF0", Glyph = "EDA2", En = "Storage", Ms = "Storan", Landing = "NavHubStore", Items = new[] { "NavMap", "NavDiskHealth", "NavApps" } },
-                new Cat { Id = "pr", Color = "#22B573", Glyph = "E72E", En = "Privacy & Security", Ms = "Privasi & Keselamatan", Landing = "NavHubPriv", Items = new[] { "NavPrivacy", "NavBrowser", "NavWinHealth" } },
-                new Cat { Id = "ut", Color = "#2F6BF0", Glyph = "E90F", En = "Utilities", Ms = "Utiliti", Landing = "NavHubUtil", Items = new[] { "NavNetwork", "NavDrivers", "NavSysInfo", "NavShredder" } },
-                new Cat { Id = "rc", Color = "#F5822E", Glyph = "E777", En = "Recovery", Ms = "Pemulihan", Items = new[] { "NavRecover", "NavRestore" } },
+                new Cat { Id = "rc", Color = "#F5822E", Glyph = "E777", En = "Recovery", Ms = "Pemulihan", Landing = "NavRecover", Items = new[] { "NavRestore" } },
+                new Cat { Id = "ov", Color = "#7C5CFF", Glyph = "E95E", En = "PC Health", Ms = "Kesihatan PC", Landing = "NavHealth", Items = new[] { "NavDoctor", "NavTimeline", "NavWinHealth" } },
+                new Cat { Id = "pf", Color = "#0EA5E9", Glyph = "EC4A", En = "Performance", Ms = "Prestasi", Landing = "NavHubPerf", Items = new[] { "NavPerf", "NavRam", "NavStartup", "NavBackground", "NavGame", "NavProfiles", "NavBattery" } },
+                new Cat { Id = "pr", Color = "#22B573", Glyph = "E72E", En = "Privacy", Ms = "Privasi", Landing = "NavHubPriv", Items = new[] { "NavPrivacy", "NavShredder" } },
+                new Cat { Id = "ut", Color = "#2F6BF0", Glyph = "E90F", En = "Utilities", Ms = "Utiliti", Landing = "NavHubUtil", Items = new[] { "NavNetwork", "NavDrivers", "NavSysInfo" } },
             };
-            // pages reached from a category overview rather than the sidebar
-            Hidden = new Dictionary<string, string> { { "NavOrg", "cl" }, { "NavEmpty", "cl" }, { "NavResidual", "cl" }, { "NavDownloads", "cl" }, { "NavRam", "pf" }, { "NavProfiles", "pf" }, { "NavBattery", "pf" }, { "NavTimeline", "ov" } };
             var stack = E<StackPanel>("NavStack");
             Func<string, RadioButton> take = n => { var r = E<RadioButton>(n); var p = r.Parent as Panel; if (p != null) p.Children.Remove(r); return r; };
             var home = take("NavDash");
             stack.Children.Clear();
             sectionLabels.Clear();
-            var open = new HashSet<string>((S.NavOpen ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
             stack.Children.Add(SectionLabel("MAIN", "UTAMA", true));
             stack.Children.Add(home);
-            foreach (var group in new[] { new[] { "MONITORING", "PEMANTAUAN", "ov", "pf", "st" }, new[] { "MANAGEMENT", "PENGURUSAN", "cl", "pr", "ut", "rc" } })
+            foreach (var group in new[] { new[] { "EVERYDAY", "HARIAN", "cl", "fi", "st", "rc" }, new[] { "", "", "ov", "pf", "pr", "ut" } })
             {
-                stack.Children.Add(SectionLabel(group[0], group[1], false));
+                bool showPrimary = group[0].Length > 0;
+                if (showPrimary) stack.Children.Add(SectionLabel(group[0], group[1], false));
                 foreach (var id in group.Skip(2))
                 {
                     var cat = cats.First(x => x.Id == id);
-                    stack.Children.Add(MakeHeader(cat));
-                    cat.Body = new StackPanel { Margin = new Thickness(0, 0, 0, 4) };
+                    var header = MakeHeader(cat);
+                    header.Margin = new Thickness(0, 2, 0, 2);
+                    header.Visibility = showPrimary ? Visibility.Visible : Visibility.Collapsed;
+                    stack.Children.Add(header);
+                    // Keep the landing radios in the same logical group without duplicating their headers.
+                    var landing = take(cat.Landing);
+                    landing.Visibility = Visibility.Collapsed;
+                    stack.Children.Add(landing);
+                    cat.Body = new StackPanel { Margin = new Thickness(0, 2, 0, 7) };
                     foreach (var n in cat.Items) { var r = take(n); r.Style = (Style)W.FindResource("NavSub"); cat.Body.Children.Add(r); }
                     stack.Children.Add(cat.Body);
-                    cat.Body.Visibility = open.Contains(cat.Id) ? Visibility.Visible : Visibility.Collapsed;
+                    cat.Body.Visibility = Visibility.Collapsed;
                     cat.Rot.Angle = cat.Body.Visibility == Visibility.Visible ? 90 : 0;
                 }
             }
+            stack.Children.Add(SectionLabel("MORE", "LAGI", false));
+            stack.Children.Add(take("NavAllTools"));
             // Settings and About sit at the bottom under their own label
             var bottom = (Panel)E<RadioButton>("NavSettings").Parent;
             if (!bottom.Children.OfType<FrameworkElement>().Any(x => x.Tag as string == "pref"))
@@ -174,8 +179,8 @@ namespace Kemas
             var root = new Grid { Height = 44, Background = Brushes.Transparent }; cat.Root = root;
             cat.Bar = new Border { Width = 4, Height = 26, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Opacity = 0, Background = (Brush)W.FindResource("BrandBar") };
             cat.Hover = new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(12, 0, 0, 0), Opacity = 0 }; cat.Hover.SetResourceReference(Border.BackgroundProperty, "HoverBrush");
-            cat.Sel = new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(12, 0, 0, 0), Opacity = 0, Background = (Brush)W.FindResource("NavPill"),
-                Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(0x2F, 0x6B, 0xF0), BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.38 } };
+            cat.Sel = new Border { CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 0, 0, 0), Opacity = 0 };
+            cat.Sel.SetResourceReference(Border.BackgroundProperty, "NavSelBrush");
             cat.Ring = new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(12, 0, 0, 0), BorderThickness = new Thickness(2), Opacity = 0 }; cat.Ring.SetResourceReference(Border.BorderBrushProperty, "CyanBrush");
             root.Children.Add(cat.Bar); root.Children.Add(cat.Hover); root.Children.Add(cat.Sel); root.Children.Add(cat.Ring);
             var g = new Grid { Margin = new Thickness(19, 0, 8, 0) };
@@ -189,7 +194,7 @@ namespace Kemas
             cat.Chevron = new TextBlock { Text = Glyph("E76C"), FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Width = 30, Height = 30, Padding = new Thickness(0, 9.5, 0, 0), TextAlignment = TextAlignment.Center, Background = Brushes.Transparent, Cursor = Cursors.Hand, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = cat.Rot, ToolTip = Tx("Show or hide pages", "Tunjuk atau sembunyi halaman") };
             Grid.SetColumn(cat.Label, 1); Grid.SetColumn(cat.Chevron, 2);
             g.Children.Add(tile); g.Children.Add(cat.Label);
-            if (cat.Items.Length > 0) g.Children.Add(cat.Chevron);
+            // The directory, not a second sidebar menu, exposes sub-tools.
             root.Children.Add(g);
             cat.Header = new Border { Child = root, Margin = new Thickness(0, 1, 0, 1), Cursor = Cursors.Hand, Focusable = true, FocusVisualStyle = null };
             System.Windows.Automation.AutomationProperties.SetName(cat.Header, cat.En);
@@ -213,35 +218,14 @@ namespace Kemas
             c.Hover.BeginAnimation(UIElement.OpacityProperty, Anim(c.Hover.Opacity, on && !sel ? 1 : 0, on ? 160 : 200));
             if (!on || sel) { if (!sel) c.Label.SetResourceReference(TextBlock.ForegroundProperty, c == CatOf("Nav" + currentPage.Substring(4)) ? "TextBrush" : "SideTextBrush"); }
             else c.Label.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-            if (S.ReducedMotion) return;
-            double to = on ? 1.07 : 1;
-            c.TileScale.BeginAnimation(ScaleTransform.ScaleXProperty, Anim(c.TileScale.ScaleX, to, 160));
-            c.TileScale.BeginAnimation(ScaleTransform.ScaleYProperty, Anim(c.TileScale.ScaleY, to, 160));
+
         }
         bool HeaderActive(Cat c) { return c.Landing != null && !c.Items.Contains(c.Landing) && currentPage == "Page" + c.Landing.Substring(3); }
         void HeaderClick(Cat c)
         {
-            if (compact) { Go(c.Landing ?? c.Items[0]); return; }
-            if (c.Landing != null) { Go(c.Landing); Toggle(c, true); }
-            else Toggle(c, c.Body.Visibility != Visibility.Visible);
+            Go(c.Id == "cl" ? "NavClean" : c.Landing);
         }
-        void Toggle(Cat c, bool show)
-        {
-            if (c.Items.Length == 0) return;
-            // short windows: one category open at a time, so Settings and About never get pushed off screen
-            if (show && dense && !compact)
-                foreach (var o in cats) if (o != c && o.Body.Visibility == Visibility.Visible) { o.Body.Visibility = Visibility.Collapsed; o.Rot.BeginAnimation(RotateTransform.AngleProperty, null); o.Rot.Angle = 0; }
-            c.Body.Visibility = show && !compact ? Visibility.Visible : Visibility.Collapsed;
-            double to = c.Body.Visibility == Visibility.Visible ? 90 : 0;
-            if (S.ReducedMotion) c.Rot.Angle = to; else c.Rot.BeginAnimation(RotateTransform.AngleProperty, Anim(c.Rot.Angle, to, 160));
-            System.Windows.Automation.AutomationProperties.SetItemStatus(c.Header, to > 0 ? "expanded" : "collapsed");
-            if (!compact)
-            {
-                S.NavOpen = string.Join(",", cats.Where(x => x.Body.Visibility == Visibility.Visible).Select(x => x.Id));
-                QueueSave();
-                if (show && !S.ReducedMotion) c.Body.BeginAnimation(UIElement.OpacityProperty, Anim(0, 1, 160));
-            }
-        }
+        void Toggle(Cat c, bool show) { c.Body.Visibility = Visibility.Collapsed; }
         void RefreshSidebarTexts()
         {
             if (cats == null) return;
@@ -276,23 +260,25 @@ namespace Kemas
             {
                 bool act = HeaderActive(c), inside = c == mine;
                 // overview page open (or a page inside, in the icon-only sidebar) = the same selected look as an item
-                bool sel = act || (compact && inside);
+                bool sel = act || inside;
                 double to = sel ? 1 : 0;
                 if (S.ReducedMotion || Math.Abs(c.Sel.Opacity - to) < 0.01) { c.Sel.BeginAnimation(UIElement.OpacityProperty, null); c.Bar.BeginAnimation(UIElement.OpacityProperty, null); c.Sel.Opacity = to; c.Bar.Opacity = to; }
                 else { c.Sel.BeginAnimation(UIElement.OpacityProperty, Anim(c.Sel.Opacity, to, 200)); c.Bar.BeginAnimation(UIElement.OpacityProperty, Anim(c.Bar.Opacity, to, 200)); }
                 if (sel) c.Hover.Opacity = 0;
-                var col = (Color)ColorConverter.ConvertFromString(c.Color);
+
                 if (sel)
                 {
-                    c.Label.Foreground = Brushes.White; c.Icon.Foreground = Brushes.White; c.Chevron.Foreground = Brushes.White;
-                    c.TileBg.Background = new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255));
+                    c.Label.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
+                    c.Icon.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
+                    c.Chevron.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
+                    c.TileBg.SetResourceReference(Border.BackgroundProperty, "IconTile");
                 }
                 else
                 {
                     c.Label.SetResourceReference(TextBlock.ForegroundProperty, inside ? "TextBrush" : "SideTextBrush");
-                    c.Icon.Foreground = new SolidColorBrush(col);
+                    c.Icon.SetResourceReference(TextBlock.ForegroundProperty, "SideTextBrush");
                     c.Chevron.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                    c.TileBg.Background = new LinearGradientBrush(Color.FromArgb(0x30, col.R, col.G, col.B), Color.FromArgb(0x18, col.R, col.G, col.B), 90);
+                    c.TileBg.Background = Brushes.Transparent;
                 }
                 c.Label.FontWeight = sel || inside ? FontWeights.SemiBold : FontWeights.Medium;
             }
@@ -301,7 +287,6 @@ namespace Kemas
         void OnPageShown()
         {
             var c = CatOf("Nav" + currentPage.Substring(4));
-            if (c != null && !compact && c.Body.Visibility != Visibility.Visible) Toggle(c, true);
             PaintHeaders();
             UpdateCrumb();
         }
@@ -313,7 +298,7 @@ namespace Kemas
             if (cats == null || on == compact) return;
             compact = on;
             var side = E<Border>("SideBar");
-            double w = on ? 72 : 276;
+            double w = on ? 76 : 264;
             if (S.ReducedMotion || !side.IsLoaded) { side.BeginAnimation(FrameworkElement.WidthProperty, null); side.Width = w; }
             else side.BeginAnimation(FrameworkElement.WidthProperty, Anim(side.ActualWidth > 0 ? side.ActualWidth : side.Width, w, 240, new System.Windows.Media.Animation.QuarticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut }));
             E<DockPanel>("SideDock").Margin = on ? new Thickness(0, dense ? 12 : 16, 10, dense ? 8 : 12) : new Thickness(8, dense ? 12 : 16, 14, dense ? 8 : 12);
@@ -323,11 +308,12 @@ namespace Kemas
             E<FrameworkElement>("VerCard").Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             if (on) E<FrameworkElement>("UpdateChip").Visibility = Visibility.Collapsed;
             else if (pendingUpdate != null) E<FrameworkElement>("UpdateChip").Visibility = Visibility.Visible;
-            var navs = new List<RadioButton> { E<RadioButton>("NavDash"), E<RadioButton>("NavSettings"), E<RadioButton>("NavAbout") };
-            foreach (var r in navs)
+            foreach (var nav in new[] { "NavDash", "NavAllTools", "NavSettings", "NavAbout" })
             {
+                var r = E<RadioButton>(nav);
                 r.ClipToBounds = on;
-                r.ToolTip = on ? NavTitle(r.Name.Length > 0 ? r.Name : "NavDash") : null;
+                r.ToolTip = on ? NavTitle(nav) : null;
+                System.Windows.Automation.AutomationProperties.SetName(r, NavTitle(nav));
             }
             foreach (var c in cats)
             {
@@ -338,8 +324,7 @@ namespace Kemas
             }
             if (!on)
             {
-                var open = new HashSet<string>((S.NavOpen ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-                foreach (var c in cats) c.Body.Visibility = open.Contains(c.Id) ? Visibility.Visible : Visibility.Collapsed;
+                foreach (var c in cats) c.Body.Visibility = Visibility.Collapsed;
                 OnPageShown();
             }
             RefreshSidebarTexts();
@@ -356,7 +341,7 @@ namespace Kemas
                 case "ok": txt = Tx("Up to date", "Terkini"); hex = "#22B573"; break;
                 case "offline": txt = Tx("Couldn't check", "Tidak dapat semak"); hex = "#F3A83B"; break;
                 case "new": txt = string.Format(Tx("v{0} available", "v{0} tersedia"), ver); hex = "#3478F6"; break;
-                case "store": txt = Tx("Updates via Microsoft Store", "Kemas kini melalui Microsoft Store"); break;
+                case "store": txt = Tx("Updates via Store", "Kemas kini melalui Store"); break;
                 default: txt = Tx("Not checked yet", "Belum disemak"); break;
             }
             dot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
@@ -372,7 +357,7 @@ namespace Kemas
             if (want == dense && E<RadioButton>("NavDash").Height > 0) return;
             dense = want;
             double h = dense ? 38 : 44;
-            foreach (var n in new[] { "NavDash", "NavSettings", "NavAbout" }) E<RadioButton>(n).Height = h;
+            foreach (var n in new[] { "NavDash", "NavAllTools", "NavSettings", "NavAbout" }) E<RadioButton>(n).Height = h;
             foreach (var c in cats)
             {
                 c.Root.Height = h;
@@ -392,7 +377,7 @@ namespace Kemas
         }
         void AutoCompact(double width)
         {
-            bool want = S.SideCompact || width < 1000;
+            bool want = S.SideCompact || width < 1100;
             if (want != compact) SetCompact(want);
         }
 
@@ -594,12 +579,11 @@ namespace Kemas
                 var c = CatOf(nav);
                 l.Add(new Hit { Group = "p", Title = NavTitle(nav), Sub = c == null ? "" : Tx(c.En, c.Ms), Glyph = NavGlyph(nav), Do = () => Go(nav), Keys = nav.Substring(3) + " " + ModTitle(nav.Substring(3)) + " " + NavDesc(nav) });
             };
-            page("NavDash");
+            page("NavDash"); page("NavAllTools");
             foreach (var c in cats)
             {
                 if (c.Landing != null) { var cc = c; l.Add(new Hit { Group = "p", Title = c.Landing == "NavHubClean" ? NavTitle(c.Landing) : Tx(c.En, c.Ms), Sub = Tx(c.En, c.Ms), Glyph = c.Glyph, Do = () => Go(cc.Landing), Keys = c.En + " " + c.Ms + " scan imbas" }); }
                 foreach (var n in c.Items) if (n != c.Landing) page(n);
-                foreach (var hp in Hidden.Where(x => x.Value == c.Id)) page(hp.Key);
             }
             page("NavSettings"); page("NavAbout");
             Action<string, string, string, string, string> set = (sec, en, ms, keys, glyph) =>
@@ -661,6 +645,7 @@ namespace Kemas
         {
             switch (id)
             {
+                case "AllTools": HubAllTools(); break;
                 case "HubClean": HubClean(); break;
                 case "HubPerf": HubPerf(); break;
                 case "HubStore": HubStore(); break;
@@ -731,18 +716,66 @@ namespace Kemas
         /// Related numbers in one panel, separated by thin dividers instead of separate cards.
         Border Metrics(params FrameworkElement[] items)
         {
-            var g = new Grid();
-            for (int i = 0; i < items.Length; i++)
+            var grid = new Grid();
+            foreach (var item in items)
             {
-                g.ColumnDefinitions.Add(new ColumnDefinition());
-                var cell = new Border { BorderThickness = new Thickness(i == 0 ? 0 : 1, 0, 0, 0), Margin = new Thickness(0, 14, 0, 14), Child = items[i] };
+                item.Margin = new Thickness(20, 12, 20, 12);
+                var cell = new Border { Child = item };
                 cell.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
-                ((FrameworkElement)items[i]).Margin = new Thickness(28, 6, 28, 6);
-                Grid.SetColumn(cell, i); g.Children.Add(cell);
+                grid.Children.Add(cell);
             }
-            return new Border { Style = (Style)W.FindResource("Card"), Padding = new Thickness(0), Child = g };
+            int layout = -1;
+            Action<double> fit = width =>
+            {
+                int next = width > 0 && width < 198 * items.Length ? 0 : 1;
+                if (next == layout) return;
+                layout = next;
+                grid.RowDefinitions.Clear(); grid.ColumnDefinitions.Clear();
+                for (int i = 0; i < items.Length; i++)
+                {
+                    if (next == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    else grid.ColumnDefinitions.Add(new ColumnDefinition());
+                    var cell = (Border)grid.Children[i];
+                    Grid.SetRow(cell, next == 0 ? i : 0); Grid.SetColumn(cell, next == 0 ? 0 : i);
+                    cell.BorderThickness = i == 0 ? new Thickness(0) : next == 0 ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
+                }
+            };
+            var card = new Border { Style = (Style)W.FindResource("Card"), Padding = new Thickness(0), Child = grid };
+            card.SizeChanged += (sender, e) => fit(e.NewSize.Width);
+            fit(0);
+            return card;
         }
         StackPanel List(params UIElement[] rows) { var sp = new StackPanel(); foreach (var r in rows) sp.Children.Add(r); return sp; }
+
+        void HubAllTools()
+        {
+            ModBegin("AllTools", Tx("Find the right tool by task. Open a tool to review its options.", "Cari alat ikut tugas. Buka alat untuk semak pilihannya."));
+            var cards = new List<UIElement>();
+            foreach (var cat in cats)
+            {
+                var title = new TextBlock { Text = Tx(cat.En, cat.Ms), Style = (Style)W.FindResource("H2"), Margin = new Thickness(0, 0, 0, 10) };
+                var inner = new StackPanel();
+                inner.Children.Add(title);
+                var links = new WrapPanel();
+                foreach (var nav in new[] { cat.Landing }.Concat(cat.Items))
+                {
+                    var target = nav;
+                    var label = NavTitle(target);
+                    if (target == "NavHubClean") label = Tx("Cleanup overview", "Ringkasan pembersihan");
+                    if (target == "NavHubStore") label = Tx("Storage overview", "Ringkasan storan");
+                    var button = Btn(label, false, () => Go(target));
+                    if (!string.IsNullOrEmpty(NavDesc(target))) button.ToolTip = NavDesc(target);
+                    button.Margin = new Thickness(0, 0, 8, 8);
+                    button.Padding = new Thickness(12, 0, 12, 0);
+                    button.Height = 36;
+                    links.Children.Add(button);
+                }
+                inner.Children.Add(links);
+                var card = new Border { Style = (Style)W.FindResource("Card"), Padding = new Thickness(20, 16, 14, 8), Margin = new Thickness(0, 0, 0, 12), Child = inner };
+                cards.Add(card);
+            }
+            HubBody(cards.ToArray());
+        }
 
         void HubClean()
         {
@@ -758,9 +791,7 @@ namespace Kemas
             v3.Text = Fmt.Size(S.TotalFreed); s3.Text = string.Format(Tx("in {0} cleans", "dalam {0} pembersihan"), S.CleanCount);
             HubBody(Metrics(m1, m2, m3),
                 Section(Tx("Cleaners", "Pembersih")),
-                List(ToolRow("NavClean", have ? Fmt.Size(junkTotal) : null, have && junkTotal > 512L * 1048576 ? "warn" : ""), ToolRow("NavDeepApp"), ToolRow("NavDupes"), ToolRow("NavLarge")),
-                Section(Tx("More tools", "Alat lain")),
-                List(ToolRow("NavEmpty"), ToolRow("NavResidual"), ToolRow("NavDownloads"), ToolRow("NavOrg")));
+                List(ToolRow("NavClean", have ? Fmt.Size(junkTotal) : null, have && junkTotal > 512L * 1048576 ? "warn" : ""), ToolRow("NavDeepApp"), ToolRow("NavBrowser"), ToolRow("NavResidual")));
         }
 
         void HubPerf()
@@ -829,10 +860,9 @@ namespace Kemas
             var review = new StackPanel();
             foreach (var c in l.Where(x => !x.Item3)) { var u = c.Item4; review.Children.Add(CheckRow(c.Item1, c.Item2, false, Tx("Open setting", "Buka tetapan"), () => OpenUri(u))); }
             UIElement attention = review.Children.Count == 0 ? null : (UIElement)CardOf(review, 20);
-            bool admin = IsAdmin();
             HubBody(attention == null ? null : Section(Tx("Recommended", "Disyorkan")), attention,
                 Section(Tx("Tools", "Alat")),
-                List(ToolRow("NavPrivacy", l.Count - ok > 0 ? string.Format(Tx("{0} to review", "{0} untuk disemak"), l.Count - ok) : null, "warn"), ToolRow("NavBrowser"), ToolRow("NavWinHealth", admin ? null : Tx("Some checks need admin", "Sesetengah semakan perlu pentadbir"))));
+                List(ToolRow("NavPrivacy", l.Count - ok > 0 ? string.Format(Tx("{0} to review", "{0} untuk disemak"), l.Count - ok) : null, "warn"), ToolRow("NavShredder")));
         }
 
         void HubUtil()
@@ -842,9 +872,7 @@ namespace Kemas
             HubBody(List(
                 ToolRow("NavNetwork", net ? null : Tx("Offline", "Luar talian"), "bad"),
                 ToolRow("NavDrivers"),
-                ToolRow("NavSysInfo"),
-                ToolRow("NavShredder"),
-                ToolRow("NavRestore", IsAdmin() ? null : Tx("Needs admin", "Perlu pentadbir"), "", Tx("System Restore", "Pemulihan Sistem"))));
+                ToolRow("NavSysInfo")));
         }
     }
 }
