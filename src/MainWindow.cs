@@ -946,7 +946,7 @@ namespace Kemas
         void LayoutDash(double w)
         {
             if (w <= 0) return;
-            int mode = w >= 900 ? 2 : w >= 760 ? 1 : 0;
+            int mode = w >= 860 ? 2 : w >= 760 ? 1 : 0;
             if (mode == dashMode) return; dashMode = mode;
             var actions = E<FrameworkElement>("HeroActions");
             var text = E<FrameworkElement>("HeroText");
