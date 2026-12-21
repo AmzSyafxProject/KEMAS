@@ -206,7 +206,7 @@ namespace Kemas
 
         // Release signing: every update must carry an RSA-3072 signature made with a key that is NOT on GitHub.
         // Even if the GitHub account were taken over, a swapped exe without a valid signature is rejected.
-        const string SigKeyModulus = "z/AakAKE2xSSlIsHdfR38DsIDhkprc9i2yZmq4JjG5MQ6xwjSah7z1glhrDCCCY5f7rNy4vrr9PRHevbf8Ksb4zq8v04ejmJhi1cpjJcJZFkdRfxPSjfVBQIrn5Ck/8MC8TvCsvJmNf43qAWLCTZ0TStdgWzpoEtG2MXlmHld1Zvq5jNOK7PilpEaNBCCLpN7KHUNHPJa4qADuttj5pOG5Ct0zcsGKwP5BWKx03+/8edHFvIk+xL0n0zH5etB5UynJNg20r89BRPSt/QUyFHOpgdgWaJ8VwCEqzot0P1QvI1KAtpfbG8fPVgmjmSRRZYexY4AKVwpommiAHbnSAtfI8roH3q3m8XSs7znlZOGgNrf08HC0nrR6AnBI4o1QXMwv+5wP9Ab4yuriiJJnYdXOAF80kLz2cQ3Nuc0SmZow7jhHmu6YS9VNaa53V+sUCk1CLzHwkoO2KOv7zASo68QZMG3rFGQhxC/VSRKLZyXr78iMVY+VHxee1wSRRXFNXx";
+        const string SigKeyModulus = "nkSY4VY07a3+CW+qFTypFXB3YZN0oslgs4vfCMXOqjTeOSZlaCKLxClsrBcKoJLuJQ9ExoUZtUG1x/kHO7SyHOXJzV/e4JYT4LeVnaUSRQF0kK+OcV+g+9u5j3vBrkS1oKT5M6t68nR2l9MwdH9wa30CaEjJXh3hbmrZHTJQ1XK3aqPtRSyPxhdO5Xv8PfLNQS4R9sOl7dR0aPyIhb5wKX+a7NUQ9Wy/BKwdlMfqs9jchxM07/buhb3uFZRxrhV/VzdhhE+HSmEkNaO7rEdLTzSIKUi+pMcqvn80Fl8Q/pmyquEQ4QRqIMXVJtz18CDUvf1QWlT8U+Dhh/A8skUMv5BmsPmuR9Mh1QsEPzZEfw24RzRE2meAzSyaXyqQWYXj0rMFTmd1yTASFd/w9aR8eymZZf9Pu5dbrB2DSkHjdNk/XpKnqqtLeBMgEcA5w9UT8jSDbptMuET7gF0k3dc8EY5cVDgxz/NJLoYMVUEzxkmRsykhh6gaT4pAr0ClWnSF";
         public static bool VerifySignature(string file, byte[] sig)
         {
             try

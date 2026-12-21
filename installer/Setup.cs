@@ -12,7 +12,8 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("KEMAS Setup")]
 [assembly: AssemblyProduct("KEMAS - Your PC, Kemas.")]
 [assembly: AssemblyCompany("Amzar Syafiq")]
-[assembly: AssemblyVersion("3.4.4.0")]
+[assembly: AssemblyVersion("4.1.1.0")]
+[assembly: AssemblyFileVersion("4.1.1.0")]
 
 namespace KemasSetup
 {
