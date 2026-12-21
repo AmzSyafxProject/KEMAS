@@ -136,6 +136,7 @@ namespace Kemas
             new[] { "SysInfo", "E7F4", "System Information", "Maklumat Sistem", "ut" },
             new[] { "Shredder", "E74D", "File Shredder", "Pemusnah Fail", "ut" },
             new[] { "Restore", "E777", "Backup & Restore", "Sandaran & Pemulihan", "ut" },
+            new[] { "AllTools", "E8A5", "All tools", "Semua alat", "hub" },
             new[] { "HubClean", "E721", "Smart Scan", "Imbasan Pintar", "hub" },
             new[] { "HubPerf", "EC4A", "Performance", "Prestasi", "hub" },
             new[] { "HubStore", "EDA2", "Storage", "Storan", "hub" },
@@ -165,9 +166,7 @@ namespace Kemas
             }
             BuildSidebar();
             DecoratePageHeaders();
-            // landing-page radios live hidden in the sidebar so the nav group stays exclusive
-            foreach (var h in new[] { "NavHubPerf", "NavHubStore", "NavHubPriv", "NavHubUtil", "NavTimeline", "NavEmpty", "NavResidual", "NavDownloads", "NavRam", "NavProfiles", "NavBattery" })
-            { var r = E<RadioButton>(h); r.Visibility = Visibility.Collapsed; E<StackPanel>("NavStack").Children.Add(r); }
+
         }
 
         void RefreshModuleTexts()
@@ -199,10 +198,11 @@ namespace Kemas
             int gen; modGen.TryGetValue(id, out gen); modGen[id] = gen + 1;
             modBuilt.Remove(id);
             g.MaxWidth = 1240;
-            var head = new Grid { Margin = new Thickness(0, 4, 0, 20) };
+            var head = new Grid { Margin = new Thickness(0, 4, 0, 24) };
             head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             head.ColumnDefinitions.Add(new ColumnDefinition());
-            head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             var m = Mods.FirstOrDefault(x => x[0] == id);
             string hex = CatColor("Nav" + id);
             head.Children.Add(HeaderTile(m == null ? "E8A5" : m[1], hex));
@@ -211,9 +211,12 @@ namespace Kemas
             var st = new TextBlock { Text = sub, Style = (Style)W.FindResource("Sub"), MaxWidth = 760, HorizontalAlignment = HorizontalAlignment.Left };
             sp.Children.Add(st);
             Grid.SetColumn(sp, 1); head.Children.Add(sp);
-            var bp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            for (int i = 0; i < buttons.Length; i++) { if (i > 0) buttons[i].Margin = new Thickness(10, 0, 0, 0); bp.Children.Add(buttons[i]); }
-            Grid.SetColumn(bp, 2); head.Children.Add(bp);
+            if (buttons.Length > 0)
+            {
+                var bp = new WrapPanel { Margin = new Thickness(0, 14, 0, 0) };
+                foreach (var button in buttons) { button.Margin = new Thickness(0, 0, 8, 6); bp.Children.Add(button); }
+                Grid.SetRow(bp, 1); Grid.SetColumnSpan(bp, 2); head.Children.Add(bp);
+            }
             g.Children.Add(head);
             if (!S.ReducedMotion) head.BeginAnimation(UIElement.OpacityProperty, Anim(0, 1, 220));
             return g;
@@ -222,9 +225,6 @@ namespace Kemas
         static Grid HeaderTile(string glyph, string hex)
         {
             var tileHost = new Grid { Width = 52, Height = 52, Margin = new Thickness(0, 0, 16, 0), VerticalAlignment = VerticalAlignment.Center };
-            var c = (Color)ColorConverter.ConvertFromString(hex);
-            tileHost.Children.Add(new System.Windows.Shapes.Ellipse { Width = 74, Height = 74, Margin = new Thickness(-11), IsHitTestVisible = false,
-                Fill = new RadialGradientBrush(Color.FromArgb(0x38, c.R, c.G, c.B), Color.FromArgb(0, c.R, c.G, c.B)) });
             Border tb; TextBlock ic;
             tileHost.Children.Add(NavTile(glyph, hex, 48, 21, out tb, out ic));
             return tileHost;

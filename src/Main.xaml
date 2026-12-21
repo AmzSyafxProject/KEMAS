@@ -191,20 +191,20 @@
         <Setter.Value>
           <ControlTemplate TargetType="RadioButton">
             <Grid Background="Transparent">
-              <Border Width="1.5" HorizontalAlignment="Left" Margin="35.25,0,0,0" Background="{DynamicResource LineBrush}"/>
-              <Border x:Name="seg" Width="3" Height="18" CornerRadius="1.5" HorizontalAlignment="Left" Margin="34.5,0,0,0" Background="{StaticResource BrandBar}" Opacity="0"/>
-              <Border x:Name="hover" CornerRadius="11" Margin="52,2,0,2" Background="{DynamicResource HoverBrush}" Opacity="0"/>
-              <Border x:Name="sel" CornerRadius="11" Margin="52,2,0,2" Background="{DynamicResource NavSelBrush}" Opacity="0">
+              <Border Width="1.5" HorizontalAlignment="Left" Margin="27,0,0,0" Background="{DynamicResource LineBrush}"/>
+              <Border x:Name="seg" Width="3" Height="18" CornerRadius="1.5" HorizontalAlignment="Left" Margin="26,0,0,0" Background="{StaticResource BrandBar}" Opacity="0"/>
+              <Border x:Name="hover" CornerRadius="11" Margin="37,2,0,2" Background="{DynamicResource HoverBrush}" Opacity="0"/>
+              <Border x:Name="sel" CornerRadius="11" Margin="37,2,0,2" Background="{DynamicResource NavSelBrush}" Opacity="0">
                 </Border>
-              <Border x:Name="ring" CornerRadius="11" Margin="52,2,0,2" BorderThickness="2" BorderBrush="{StaticResource CyanBrush}" Opacity="0"/>
-              <ContentPresenter x:Name="cp" VerticalAlignment="Center" Margin="65,0,8,0"/>
+              <Border x:Name="ring" CornerRadius="11" Margin="37,2,0,2" BorderThickness="2" BorderBrush="{StaticResource CyanBrush}" Opacity="0"/>
+              <ContentPresenter x:Name="cp" VerticalAlignment="Center" Margin="49,0,8,0"/>
             </Grid>
             <ControlTemplate.Triggers>
               <Trigger Property="IsMouseOver" Value="True">
                 <Trigger.EnterActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="hover" Storyboard.TargetProperty="Opacity" To="1" Duration="0:0:0.16"/></Storyboard></BeginStoryboard></Trigger.EnterActions>
                 <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="hover" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.2"/></Storyboard></BeginStoryboard></Trigger.ExitActions>
                 <Setter Property="Foreground" Value="{DynamicResource TextBrush}"/>
-                <Setter TargetName="cp" Property="Margin" Value="68,0,8,0"/>
+                <Setter TargetName="cp" Property="Margin" Value="52,0,8,0"/>
               </Trigger>
               <Trigger Property="IsKeyboardFocused" Value="True">
                 <Setter TargetName="ring" Property="Opacity" Value="1"/>
@@ -214,7 +214,7 @@
                 <Trigger.ExitActions><BeginStoryboard><Storyboard><DoubleAnimation Storyboard.TargetName="sel" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/><DoubleAnimation Storyboard.TargetName="seg" Storyboard.TargetProperty="Opacity" To="0" Duration="0:0:0.12"/></Storyboard></BeginStoryboard></Trigger.ExitActions>
                 <Setter Property="Foreground" Value="{DynamicResource AccentTextBrush}"/>
                 <Setter TargetName="hover" Property="Visibility" Value="Collapsed"/>
-                <Setter TargetName="cp" Property="Margin" Value="65,0,8,0"/>
+                <Setter TargetName="cp" Property="Margin" Value="49,0,8,0"/>
                 <Setter Property="FontWeight" Value="SemiBold"/>
               </Trigger>
             </ControlTemplate.Triggers>
@@ -702,7 +702,7 @@
       </Grid.ColumnDefinitions>
 
       <!-- ===== sidebar ===== -->
-      <Border x:Name="SideBar" Width="244" Background="{DynamicResource SideBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
+      <Border x:Name="SideBar" Width="264" Background="{DynamicResource SideBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="0,0,1,0">
         <Grid ClipToBounds="True">
         <!-- soft brand waves; decoration only -->
         <Canvas x:Name="SideDecor" IsHitTestVisible="False"/>
@@ -810,7 +810,7 @@
           </StackPanel>
         </Grid>
 
-        <Grid x:Name="Pages" Grid.Row="1" Margin="28,14,28,8">
+        <Grid x:Name="Pages" Grid.Row="1" Margin="32,20,32,12">
           <Grid.RenderTransform><TranslateTransform/></Grid.RenderTransform>
 
           <!-- ================= HOME ================= -->
