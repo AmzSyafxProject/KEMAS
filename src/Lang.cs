@@ -40,6 +40,13 @@ namespace Kemas
             A("undo_retry_body", "The recovery record is still available. Resolve any conflicts, then retry Undo.", "Rekod pemulihan masih tersedia. Selesaikan konflik, kemudian cuba Batal semula.");
             A("err_undo_record", "Could not save or read the recovery record.", "Rekod pemulihan tak dapat disimpan atau dibaca.");
             // ---- general
+            A("store_lock_title", "Administrator access required", "Perlukan akses pentadbir");
+            A("store_lock_short", "Admin only", "Khas untuk pentadbir");
+            A("store_lock_sub", "This action is locked in the Microsoft Store edition.", "Tindakan ini dikunci dalam edisi Microsoft Store.");
+            A("store_lock_options", "See options", "Lihat pilihan");
+            A("store_lock_github", "Get GitHub version", "Buka versi GitHub");
+            A("store_lock_info", "The Microsoft Store edition does not run this action as administrator. Get KEMAS-Setup.exe from the official GitHub release. Open the installer edition with Run as administrator and approve the Windows prompt, then try the action again.", "Edisi Microsoft Store tidak menjalankan tindakan ini sebagai pentadbir. Muat turun KEMAS-Setup.exe daripada release rasmi GitHub. Buka edisi installer dengan Run as administrator, beri kebenaran di Windows, kemudian cuba semula.");
+            A("store_lock_open_failed", "Could not open the official KEMAS GitHub page.", "Halaman GitHub rasmi KEMAS tak dapat dibuka.");
             A("home_heading", "Keep your PC tidy", "Jaga PC anda");
             A("home_estimate_unavailable", "No estimate yet", "Belum ada anggaran");
             A("home_scan_start", "READY TO SCAN", "SEDIA UNTUK IMBAS");

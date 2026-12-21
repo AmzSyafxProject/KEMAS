@@ -60,10 +60,7 @@ namespace Kemas
                 mid.Children.Add(cb); mid.Children.Add(desc);
                 if (lockedRow)
                 {
-                    var hint = new TextBlock { Text = L.T("store_clean_limit"), FontSize = 12.5, Margin = new Thickness(30, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
-                    hint.SetResourceReference(TextBlock.TextProperty, "L_store_clean_limit");
-                    hint.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                    mid.Children.Add(hint);
+                    mid.Children.Add(StoreLockCard(null, true));
                 }
                 Grid.SetColumn(mid, 1); g.Children.Add(mid);
                 var right = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 0), MinWidth = 110 };
@@ -693,6 +690,7 @@ namespace Kemas
                 var a = h.Undo.Substring(8).Split('|');
                 var item = Startup.List().FirstOrDefault(x => x.Name == a[0]);
                 if (item == null) { Toast(L.T("startup_fail_item"), "E7BA"); return; }
+                if (item.StoreAdminLocked) { ShowStoreAdminInfo(); return; }
                 bool want = a.Length > 1 && a[1] == "1";
                 try
                 {
@@ -1167,6 +1165,7 @@ namespace Kemas
                 var item = fe.DataContext as StartupItem;
                 var cb = fe as CheckBox;
                 if (item == null || cb == null) return;
+                if (item.StoreAdminLocked) { cb.IsChecked = item.Enabled; ShowStoreAdminInfo(); return; }
                 bool want = !item.Enabled;
                 try
                 {
@@ -1407,6 +1406,8 @@ namespace Kemas
                 startupItems = items;
                 startupLoaded = true;
                 E<ItemsControl>("StartupList").ItemsSource = items;
+                var startupLock = E<ContentControl>("StartupStoreLock");
+                startupLock.Content = items.Any(it => it.StoreAdminLocked) ? StoreLockCard() : null;
                 UpdateStartupSummary();
             });
         }

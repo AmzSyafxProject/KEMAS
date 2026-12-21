@@ -1135,6 +1135,7 @@
           <Grid x:Name="PageStartup" Visibility="Collapsed">
             <Grid.RowDefinitions>
               <RowDefinition Height="Auto"/>
+              <RowDefinition Height="Auto"/>
               <RowDefinition Height="*"/>
               <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
@@ -1146,7 +1147,8 @@
               </StackPanel>
               <Button Grid.Column="1" x:Name="BtnStartupRefresh" Content="{DynamicResource L_refresh}" Style="{StaticResource Ghost}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
             </Grid>
-            <Border Grid.Row="1" Style="{StaticResource Card}" Padding="18,4,18,4">
+            <ContentControl x:Name="StartupStoreLock" Grid.Row="1" HorizontalContentAlignment="Stretch"/>
+            <Border Grid.Row="2" Style="{StaticResource Card}" Padding="18,4,18,4">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
               <ItemsControl x:Name="StartupList" Margin="0,0,6,0" VirtualizingPanel.IsVirtualizing="True">
                 <ItemsControl.ItemTemplate>
@@ -1168,7 +1170,23 @@
                             <Run Text="{Binding Location, Mode=OneWay}"/><Run Text="  ·  "/><Run Text="{Binding Command, Mode=OneWay}"/>
                           </TextBlock>
                         </StackPanel>
-                        <CheckBox Grid.Column="2" Style="{StaticResource Switch}" IsChecked="{Binding Enabled, Mode=OneWay}" Tag="startup"/>
+                        <StackPanel Grid.Column="2" VerticalAlignment="Center">
+                          <CheckBox IsChecked="{Binding Enabled, Mode=OneWay}" Tag="startup">
+                            <CheckBox.Style>
+                              <Style TargetType="CheckBox" BasedOn="{StaticResource Switch}">
+                                <Style.Triggers><DataTrigger Binding="{Binding StoreAdminLocked}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger></Style.Triggers>
+                              </Style>
+                            </CheckBox.Style>
+                          </CheckBox>
+                          <TextBlock Text="{DynamicResource L_store_lock_short}">
+                            <TextBlock.Style>
+                              <Style TargetType="TextBlock" BasedOn="{StaticResource Label}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers><DataTrigger Binding="{Binding StoreAdminLocked}" Value="True"><Setter Property="Visibility" Value="Visible"/></DataTrigger></Style.Triggers>
+                              </Style>
+                            </TextBlock.Style>
+                          </TextBlock>
+                        </StackPanel>
                       </Grid>
                     </Border>
                   </DataTemplate>
@@ -1176,7 +1194,7 @@
               </ItemsControl>
             </ScrollViewer>
             </Border>
-            <TextBlock x:Name="StartupSummary" Grid.Row="2" Style="{StaticResource Sub}" Margin="2,10,0,0"/>
+            <TextBlock x:Name="StartupSummary" Grid.Row="3" Style="{StaticResource Sub}" Margin="2,10,0,0"/>
           </Grid>
 
           <!-- ================= PROGRAMS ================= -->

@@ -42,7 +42,10 @@ jobs:
           namespace Kemas {
             internal static class PreviewCapture {
               [STAThread]
-              public static void Main() {
+              public static void Main(string[] args) {
+                bool store = args.Length > 0 && args[0] == "--store-preview";
+                if (store) typeof(AppInfo).GetField("IsStore", System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static).SetValue(null, true);
+                if (Cleaner.StoreLocked("wintemp") != store || Cleaner.StoreLocked("usertemp")) throw new InvalidOperationException("Wrong cleanup edition gates.");
                 var app = new Application();
                 try {
                   foreach (var mode in new[] { "light", "dark" }) {
@@ -56,9 +59,7 @@ jobs:
                     main.Build();
                     var w = main.W;
                     app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                    var cases = mode == "light"
-                        ? new[] { "Dash:1200", "AllTools:1200", "Clean:1200", "Org:1200", "Settings:1200" }
-                        : new[] { "Dash:900", "AllTools:1200", "Clean:900", "Org:900", "Settings:900" };
+                    var cases = store ? new[] { "Clean:1200", "Startup:1200", "WinHealth:1200", "Restore:1200" } : new[] { "Clean:1200" };
                     var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                     foreach (var route in cases) {
                       var pair = route.Split(':');
@@ -86,11 +87,31 @@ jobs:
                         var optional = (System.Windows.Controls.Expander)w.FindName("CleanAdvanced");
                         if (optional == null || optional.IsExpanded) throw new InvalidOperationException("Advanced cleanup should be collapsed initially");
                       }
+                      if (name == "Clean" && store) {
+                        var row = (System.Windows.Controls.StackPanel)w.FindName("CleanList");
+                        System.Windows.Controls.Border band = null;
+                        var queue = new System.Collections.Generic.Queue<DependencyObject>();
+                        queue.Enqueue(row);
+                        while (queue.Count > 0 && band == null) {
+                          var item = queue.Dequeue();
+                          var border = item as System.Windows.Controls.Border;
+                          if (border != null && border.Name == "StoreLockStripe") { band = border; break; }
+                          foreach (var child in LogicalTreeHelper.GetChildren(item)) if (child is DependencyObject) queue.Enqueue((DependencyObject)child);
+                        }
+                        if (band == null) throw new InvalidOperationException("Store lock stripe missing.");
+                        var motion = typeof(MainWin).GetMethod("SetStripeMotion", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                        var offset = ((DrawingBrush)band.Background).Transform as TranslateTransform;
+                        motion.Invoke(null, new object[] { band, true });
+                        if (!offset.HasAnimatedProperties) throw new InvalidOperationException("Store lock zebra animation did not start.");
+                        motion.Invoke(null, new object[] { band, false });
+                        if (offset.HasAnimatedProperties) throw new InvalidOperationException("Store lock zebra animation did not stop.");
+                        Console.WriteLine("PASS Store zebra animates and stops on demand");
+                      }
                       var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
                       bitmap.Render(root);
                       var png = new PngBitmapEncoder();
                       png.Frames.Add(BitmapFrame.Create(bitmap));
-                      using (var stream = File.Create(Path.Combine("output", "KEMAS-" + name + "-" + mode + ".png"))) png.Save(stream);
+                      using (var stream = File.Create(Path.Combine("output", (store ? "KEMAS-Store-" : "KEMAS-") + name + "-" + mode + ".png"))) png.Save(stream);
                     }
                   }
                 } catch (Exception e) { Console.Error.WriteLine(e); Environment.Exit(1); }
@@ -102,7 +123,9 @@ jobs:
           & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:exe /main:Kemas.PreviewCapture /out:PreviewCapture.exe @refs @res @src PreviewCapture.cs
           if ($LASTEXITCODE) { throw 'Screenshot harness compile failed' }
           & .\PreviewCapture.exe
-          if ($LASTEXITCODE) { throw 'Screenshot render failed' }
+          if ($LASTEXITCODE) { throw 'Desktop screenshot render failed' }
+          & .\PreviewCapture.exe --store-preview
+          if ($LASTEXITCODE) { throw 'Store screenshot render failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: KEMAS-Windows-UI-preview

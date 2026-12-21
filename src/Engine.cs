@@ -515,7 +515,7 @@ namespace Kemas
         }
 
         static readonly HashSet<string> AdminOnly = new HashSet<string> { "wintemp", "prefetch", "delivery", "logs", "winupdate", "dumps", "winsxs", "winold" };
-        public static bool StoreLocked(string key) { return AppInfo.IsStore && AdminOnly.Contains(key) && !IsAdmin(); }
+        public static bool StoreLocked(string key) { return AppInfo.IsStore && AdminOnly.Contains(key); }
         public static bool ManualOnly(CleanTarget t) { return IsDeep(t) || t.Key == "recycle" || t.Key == "prefetch" || t.Key == "winupdate"; }
         public static bool RelaunchAsAdmin()
         {
@@ -998,6 +998,7 @@ namespace Kemas
         public bool Enabled { get; set; }
         public RegistryHive Hive;
         public RegistryView View;
+        public bool StoreAdminLocked { get { return AppInfo.IsStore && Hive == RegistryHive.LocalMachine; } }
         public string ApprovedKey;     // StartupApproved\Run | Run32 | StartupFolder
         public string ValueName;
         public int Tag;
@@ -1073,6 +1074,7 @@ namespace Kemas
 
         public static void SetEnabled(StartupItem item, bool enabled)
         {
+            if (item.StoreAdminLocked) throw new InvalidOperationException("Machine-wide startup items require the installer edition.");
             using (var bk = RegistryKey.OpenBaseKey(item.Hive, RegistryView.Default))
             using (var k = bk.CreateSubKey(Approved + item.ApprovedKey))
             {

@@ -1166,7 +1166,8 @@ namespace Kemas
                     if (!IsAdmin()) { Ask(Tx("Administrator needed", "Perlukan pentadbir"), Tx("The system file check (SFC) needs administrator rights. Open KEMAS as administrator, then run it again.", "Semakan fail sistem (SFC) perlukan hak pentadbir. Buka KEMAS sebagai pentadbir, kemudian jalankan semula."), L.T("admin_run_btn"), "E7EF", false, () => { if (Cleaner.RelaunchAsAdmin()) Application.Current.Shutdown(); }); return; }
                     try { Process.Start(new ProcessStartInfo("cmd.exe", "/k sfc /scannow & echo. & echo DISM check: & DISM /Online /Cleanup-Image /CheckHealth") { UseShellExecute = true }); History.Add("clean", ModTitle("WinHealth"), "SFC + DISM"); } catch { }
                 };
-                list.Children.Add(CheckRow(Tx("System files (SFC and DISM)", "Fail sistem (SFC dan DISM)"), Tx("Checks Windows files and repairs them with Windows' own tools. Runs in a separate window and can take 10 to 20 minutes.", "Menyemak fail Windows dan membaikinya dengan alat Windows sendiri. Berjalan dalam tetingkap berasingan, 10 hingga 20 minit."), true, Tx("Run check", "Jalankan semakan"), sfc));
+                if (AppInfo.IsStore) list.Children.Add(StoreLockCard(Tx("System files (SFC and DISM)", "Fail sistem (SFC dan DISM)")));
+                else list.Children.Add(CheckRow(Tx("System files (SFC and DISM)", "Fail sistem (SFC dan DISM)"), Tx("Checks Windows files and repairs them with Windows' own tools. Runs in a separate window and can take 10 to 20 minutes.", "Menyemak fail Windows dan membaikinya dengan alat Windows sendiri. Berjalan dalam tetingkap berasingan, 10 hingga 20 minit."), true, Tx("Run check", "Jalankan semakan"), sfc));
                 list.Children.Add(CheckRow(Tx("Reliability history", "Sejarah kebolehpercayaan"), Tx("See recent app crashes and Windows errors.", "Lihat ranap apps dan ralat Windows terkini."), true, Tx("Open", "Buka"), () => { try { Process.Start("perfmon.exe", "/rel"); } catch { } }));
                 curMod = modPages["WinHealth"]; foreach (var o in curMod.Children.OfType<UIElement>().Where(c => Grid.GetRow(c) == 1).ToList()) curMod.Children.Remove(o);
                 ModBody(CardOf(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto }));
@@ -1308,9 +1309,8 @@ namespace Kemas
 
         void ModRestore()
         {
-            ModBegin("Restore", Tx("Windows restore points let you roll back system changes. Creating one needs administrator rights; Windows will ask.", "Titik pemulihan Windows membolehkan perubahan sistem dibatalkan. Mencipta satu perlukan hak pentadbir; Windows akan bertanya."),
-                Btn(Tx("System Protection", "Perlindungan Sistem"), false, () => { try { Process.Start("SystemPropertiesProtection.exe"); } catch { } }),
-                Btn(Tx("Create restore point", "Cipta titik pemulihan"), true, () =>
+            var protection = Btn(Tx("System Protection", "Perlindungan Sistem"), false, () => { try { Process.Start("SystemPropertiesProtection.exe"); } catch { } });
+            var create = Btn(Tx("Create restore point", "Cipta titik pemulihan"), true, () =>
                 {
                     Ask(Tx("Create a restore point?", "Cipta titik pemulihan?"), Tx("Windows will ask for administrator permission, then save a restore point named \"KEMAS\". It takes about a minute.", "Windows akan meminta kebenaran pentadbir, kemudian menyimpan titik pemulihan bernama \"KEMAS\". Kira-kira seminit."), Tx("Create", "Cipta"), "E777", false, () =>
                     {
@@ -1323,7 +1323,9 @@ namespace Kemas
                         }
                         catch { Toast(Tx("Cancelled.", "Dibatalkan."), "E7BA"); }
                     });
-                }));
+                });
+            ModBegin("Restore", Tx("Windows restore points let you roll back system changes. Creating one needs administrator rights.", "Titik pemulihan Windows membolehkan perubahan sistem dibatalkan. Mencipta satu perlukan hak pentadbir."),
+                AppInfo.IsStore ? new[] { protection } : new[] { protection, create });
             ModBody(Loading(Tx("Reading restore points...", "Membaca titik pemulihan...")));
             var rows = new List<ModRow>(); bool denied = false;
             ModLoad("Restore", () =>
@@ -1337,7 +1339,9 @@ namespace Kemas
                 var note = Muted(denied ? Tx("Windows only lists restore points to administrators. Open KEMAS as administrator to see them, or use System Protection.", "Windows hanya menyenaraikan titik pemulihan kepada pentadbir. Buka KEMAS sebagai pentadbir, atau guna Perlindungan Sistem.") : rows.Count == 0 ? Tx("No restore points yet. System Protection may be off for drive C:.", "Belum ada titik pemulihan. Perlindungan Sistem mungkin mati untuk cakera C:.") : string.Format(Tx("{0} restore points. Restoring is done from System Protection.", "{0} titik pemulihan. Pemulihan dibuat melalui Perlindungan Sistem."), rows.Count), 12);
                 note.Margin = new Thickness(10, 8, 10, 6);
                 curMod = modPages["Restore"]; foreach (var o in curMod.Children.OfType<UIElement>().Where(c => Grid.GetRow(c) == 1).ToList()) curMod.Children.Remove(o);
-                ModBody(TableCard(dg, note));
+                var table = TableCard(dg, note);
+                if (AppInfo.IsStore) ModBody(Rows(StoreLockCard(Tx("Create restore point", "Cipta titik pemulihan")), table));
+                else ModBody(table);
             });
         }
     }
