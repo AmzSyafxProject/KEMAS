@@ -326,11 +326,12 @@ namespace Kemas
             E<FrameworkElement>("VerCard").Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             if (on) E<FrameworkElement>("UpdateChip").Visibility = Visibility.Collapsed;
             else if (pendingUpdate != null) E<FrameworkElement>("UpdateChip").Visibility = Visibility.Visible;
-            var navs = new List<RadioButton> { E<RadioButton>("NavDash"), E<RadioButton>("NavAllTools"), E<RadioButton>("NavSettings"), E<RadioButton>("NavAbout") };
-            foreach (var r in navs)
+            foreach (var nav in new[] { "NavDash", "NavAllTools", "NavSettings", "NavAbout" })
             {
+                var r = E<RadioButton>(nav);
                 r.ClipToBounds = on;
-                r.ToolTip = on ? NavTitle(r.Name.Length > 0 ? r.Name : "NavDash") : null;
+                r.ToolTip = on ? NavTitle(nav) : null;
+                System.Windows.Automation.AutomationProperties.SetName(r, NavTitle(nav));
             }
             foreach (var c in cats)
             {
@@ -734,16 +735,34 @@ namespace Kemas
         /// Related numbers in one panel, separated by thin dividers instead of separate cards.
         Border Metrics(params FrameworkElement[] items)
         {
-            var g = new Grid();
-            for (int i = 0; i < items.Length; i++)
+            var grid = new Grid();
+            foreach (var item in items)
             {
-                g.ColumnDefinitions.Add(new ColumnDefinition());
-                var cell = new Border { BorderThickness = new Thickness(i == 0 ? 0 : 1, 0, 0, 0), Margin = new Thickness(0, 14, 0, 14), Child = items[i] };
+                item.Margin = new Thickness(20, 12, 20, 12);
+                var cell = new Border { Child = item };
                 cell.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
-                ((FrameworkElement)items[i]).Margin = new Thickness(28, 6, 28, 6);
-                Grid.SetColumn(cell, i); g.Children.Add(cell);
+                grid.Children.Add(cell);
             }
-            return new Border { Style = (Style)W.FindResource("Card"), Padding = new Thickness(0), Child = g };
+            int layout = -1;
+            Action<double> fit = width =>
+            {
+                int next = width > 0 && width < 198 * items.Length ? 0 : 1;
+                if (next == layout) return;
+                layout = next;
+                grid.RowDefinitions.Clear(); grid.ColumnDefinitions.Clear();
+                for (int i = 0; i < items.Length; i++)
+                {
+                    if (next == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    else grid.ColumnDefinitions.Add(new ColumnDefinition());
+                    var cell = (Border)grid.Children[i];
+                    Grid.SetRow(cell, next == 0 ? i : 0); Grid.SetColumn(cell, next == 0 ? 0 : i);
+                    cell.BorderThickness = i == 0 ? new Thickness(0) : next == 0 ? new Thickness(0, 1, 0, 0) : new Thickness(1, 0, 0, 0);
+                }
+            };
+            var card = new Border { Style = (Style)W.FindResource("Card"), Padding = new Thickness(0), Child = grid };
+            card.SizeChanged += (sender, e) => fit(e.NewSize.Width);
+            fit(0);
+            return card;
         }
         StackPanel List(params UIElement[] rows) { var sp = new StackPanel(); foreach (var r in rows) sp.Children.Add(r); return sp; }
 
