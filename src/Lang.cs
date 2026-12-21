@@ -34,6 +34,11 @@ namespace Kemas
         static void Build()
         {
             map = new Dictionary<string, string[]>();
+            A("store_clean_limit", "Not available in the Microsoft Store edition. Other categories still work.", "Tak tersedia dalam edisi Microsoft Store. Kategori lain masih boleh digunakan.");
+            A("org_failed", "File organization stopped", "Penyusunan fail dihentikan");
+            A("undo_incomplete", "Some files were not restored", "Ada fail yang belum dipulihkan");
+            A("undo_retry_body", "The recovery record is still available. Resolve any conflicts, then retry Undo.", "Rekod pemulihan masih tersedia. Selesaikan konflik, kemudian cuba Batal semula.");
+            A("err_undo_record", "Could not save or read the recovery record.", "Rekod pemulihan tak dapat disimpan atau dibaca.");
             // ---- general
             A("home_heading", "Keep your PC tidy", "Jaga PC anda");
             A("home_estimate_unavailable", "No estimate yet", "Belum ada anggaran");

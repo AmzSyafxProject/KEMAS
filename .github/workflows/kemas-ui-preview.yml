@@ -24,6 +24,10 @@ jobs:
           $res = '/resource:src\Main.xaml,Main.xaml','/resource:src\Scene.xaml,Scene.xaml','/resource:res\kemas.ico,kemas.ico'
           & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /out:output\KEMAS-Preview.exe @refs @res @src
           if ($LASTEXITCODE) { throw 'Windows build failed' }
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:exe /main:T /out:EngineTests.exe @refs @res @src tests\EngineTest.cs
+          if ($LASTEXITCODE) { throw 'Engine tests failed to build' }
+          & .\EngineTests.exe
+          if ($LASTEXITCODE) { throw 'Engine regression tests failed' }
           @'
           using System;
           using System.IO;

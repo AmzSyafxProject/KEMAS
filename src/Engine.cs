@@ -423,7 +423,7 @@ namespace Kemas
             if (Cancel) return 0;
             try
             {
-                if (!Directory.Exists(path)) return 0;
+                if (!Directory.Exists(path) || IsLink(new DirectoryInfo(path))) return 0;
                 long fast = Native.FastTreeSize(Path.GetFullPath(path), () => Cancel, olderThan);
                 if (fast >= 0) return fast;
             }
@@ -431,8 +431,8 @@ namespace Kemas
             try
             {
                 var di = new DirectoryInfo(path);
-                if (!di.Exists) return 0;
-                foreach (var f in di.EnumerateFiles()) if (olderThan == default(DateTime) || f.LastWriteTime < olderThan) total += f.Length;
+                if (!di.Exists || IsLink(di)) return 0;
+                foreach (var f in di.EnumerateFiles()) if (!IsLink(f) && (olderThan == default(DateTime) || f.LastWriteTime < olderThan)) total += f.Length;
                 foreach (var d in di.EnumerateDirectories())
                     if ((d.Attributes & FileAttributes.ReparsePoint) == 0) total += TreeSize(d.FullName, olderThan);
             }
@@ -456,6 +456,7 @@ namespace Kemas
         }
 
         // ---- deleting ----
+        static bool IsLink(FileSystemInfo entry) { try { return (entry.Attributes & FileAttributes.ReparsePoint) != 0; } catch { return true; } }
         bool TooRecent(FileSystemInfo f, bool isTemp)
         {
             return isTemp && SkipRecentTemp && f.LastWriteTime > DateTime.Now.AddHours(-24);
@@ -466,7 +467,7 @@ namespace Kemas
             if (Cancel) return;
             try
             {
-                if ((di.Attributes & FileAttributes.ReparsePoint) != 0) { di.Delete(); return; }   // remove the link, never follow it
+                if (IsLink(di)) return; // Do not follow or delete redirected folders.
                 foreach (var f in di.GetFiles())
                 {
                     if (TooRecent(f, isTemp)) { continue; }
@@ -480,7 +481,7 @@ namespace Kemas
 
         void DeleteFile(FileInfo f, bool isTemp)
         {
-            if (IsProtectedFile(f.FullName)) return;
+            if (IsLink(f) || IsProtectedFile(f.FullName)) return;
             try { f.Attributes = FileAttributes.Normal; f.Delete(); return; }
             catch { }
             // in use right now: for temp files older than a day, let Windows remove them during the next restart
@@ -498,6 +499,7 @@ namespace Kemas
             if (full.Length <= 3 || NeverClean.Contains(full)) return false;
             var di = new DirectoryInfo(path);
             if (!di.Exists) return false;
+            if (IsLink(di)) { locked++; return false; }
             try
             {
                 foreach (var f in di.GetFiles())
@@ -514,6 +516,7 @@ namespace Kemas
 
         static readonly HashSet<string> AdminOnly = new HashSet<string> { "wintemp", "prefetch", "delivery", "logs", "winupdate", "dumps", "winsxs", "winold" };
         public static bool StoreLocked(string key) { return AppInfo.IsStore && AdminOnly.Contains(key) && !IsAdmin(); }
+        public static bool ManualOnly(CleanTarget t) { return IsDeep(t) || t.Key == "recycle" || t.Key == "prefetch" || t.Key == "winupdate"; }
         public static bool RelaunchAsAdmin()
         {
             try
@@ -560,6 +563,7 @@ namespace Kemas
             if (t.MeasureByDrive) { r.Freed = Math.Max(0, FreeSpace() - driveBefore); t.Size = 0; }
             r.Locked = locked;
             r.Scheduled = scheduled;
+            if ((locked > 0 || scheduled > 0 || Cancel) && r.State == ItemState.Done) r.State = ItemState.Partial;
             if (isTemp && SkipRecentTemp && t.Size > 0) r.Notes.Add("note_recent");
             return r;
         }
@@ -675,30 +679,45 @@ namespace Kemas
         public static OrgOutcome Run(List<PlanItem> plan, Func<bool> cancel, Action<int, int, PlanItem> progress)
         {
             var res = new OrgOutcome();
-            var log = new StringBuilder();
+            if (plan.Count == 0) return res;
+            Directory.CreateDirectory(AppInfo.UndoDir);
+            string journal = Path.Combine(AppInfo.UndoDir, "undo_" + DateTime.UtcNow.ToString("yyyyMMdd_HHmmss_fffffff") + "_" + Guid.NewGuid().ToString("N") + ".tsv");
             int i = 0;
-            foreach (var p in plan)
+            using (var stream = new FileStream(journal, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+            using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
             {
-                if (cancel != null && cancel()) break;
-                i++;
-                try
+                foreach (var p in plan)
                 {
-                    if (!System.IO.File.Exists(p.Source)) throw new FileNotFoundException();
-                    Directory.CreateDirectory(p.DestDir);
-                    var dest = UniquePath(Path.Combine(p.DestDir, p.File));
-                    System.IO.File.Move(p.Source, dest);
-                    log.Append(p.Source).Append('\t').Append(dest).Append('\n');
-                    res.Moved++;
+                    if (cancel != null && cancel()) break;
+                    i++;
+                    string dest;
+                    try
+                    {
+                        if (!System.IO.File.Exists(p.Source)) throw new FileNotFoundException();
+                        Directory.CreateDirectory(p.DestDir);
+                        dest = UniquePath(Path.Combine(p.DestDir, p.File));
+                    }
+                    catch (Exception ex) { res.Skipped.Add(p.File + "|" + Cleaner.Friendly(ex)); continue; }
+                    long checkpoint = stream.Position;
+                    try
+                    {
+                        writer.WriteLine(p.Source + "\t" + dest);
+                        writer.Flush();
+                        stream.Flush(true); // Never move a file before its recovery entry is on disk.
+                    }
+                    catch (Exception ex) { Log.Error("Organizer journal", ex); res.Skipped.Add(p.File + "|err_undo_record"); break; }
+                    try { System.IO.File.Move(p.Source, dest); res.Moved++; }
+                    catch (Exception ex)
+                    {
+                        res.Skipped.Add(p.File + "|" + Cleaner.Friendly(ex));
+                        try { stream.SetLength(checkpoint); stream.Position = checkpoint; stream.Flush(true); }
+                        catch (Exception journalError) { Log.Error("Organizer journal truncate", journalError); break; }
+                    }
+                    if (progress != null) progress(i, plan.Count, p);
                 }
-                catch (Exception ex) { res.Skipped.Add(p.File + "|" + Cleaner.Friendly(ex)); }
-                if (progress != null) progress(i, plan.Count, p);
             }
-            if (res.Moved > 0)
-            {
-                Directory.CreateDirectory(AppInfo.UndoDir);
-                res.UndoFile = Path.Combine(AppInfo.UndoDir, "undo_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".tsv");
-                System.IO.File.WriteAllText(res.UndoFile, log.ToString(), Encoding.UTF8);
-            }
+            if (res.Moved > 0) res.UndoFile = journal;
+            else { try { System.IO.File.Delete(journal); } catch (Exception ex) { Log.Error("Organizer empty journal", ex); } }
             return res;
         }
 
@@ -719,39 +738,75 @@ namespace Kemas
 
         public static OrgOutcome Undo(string file, Action<int, int> progress)
         {
-            var res = new OrgOutcome();
-            var lines = System.IO.File.ReadAllLines(file).Where(l => l.Contains("\t")).Reverse().ToList();
+            var res = new OrgOutcome { UndoFile = file };
+            var lines = System.IO.File.ReadAllLines(file).Where(l => !string.IsNullOrWhiteSpace(l)).Reverse().ToList();
+            var pending = new List<string>();
             var touched = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             int i = 0;
             foreach (var l in lines)
             {
                 i++;
                 var parts = l.Split('\t');
-                string from = parts[0], to = parts[1];
+                string from = parts[0];
                 try
                 {
-                    if (!System.IO.File.Exists(to)) throw new CleanException("err_gone");
-                    if (System.IO.File.Exists(from)) throw new CleanException("err_exists");
+                    if (parts.Length != 2 || !Path.IsPathRooted(from) || !Path.IsPathRooted(parts[1])) throw new CleanException("err_undo_record");
+                    string to = parts[1];
+                    bool originalExists = System.IO.File.Exists(from);
+                    bool destinationExists = System.IO.File.Exists(to);
+                    // The move may not have run, or an earlier retry may already have restored it.
+                    if (originalExists && !destinationExists) continue;
+                    if (!destinationExists) throw new CleanException("err_gone");
+                    if (originalExists || Directory.Exists(from)) throw new CleanException("err_exists");
                     System.IO.File.Move(to, from);
                     res.Moved++;
                     touched[Path.GetDirectoryName(to)] = Path.GetDirectoryName(from);
                 }
-                catch (CleanException ce) { res.Skipped.Add(Path.GetFileName(from) + "|" + ce.Message); }
-                catch (Exception ex) { res.Skipped.Add(Path.GetFileName(from) + "|" + Cleaner.Friendly(ex)); }
-                if (progress != null) progress(i, lines.Count);
+                catch (Exception ex)
+                {
+                    pending.Add(l);
+                    var ce = ex as CleanException;
+                    string label; try { label = Path.GetFileName(from); } catch { label = "Recovery"; }
+                    res.Skipped.Add(label + "|" + (ce == null ? Cleaner.Friendly(ex) : ce.Message));
+                }
+                finally { if (progress != null) progress(i, lines.Count); }
             }
             foreach (var kv in touched)
             {
-                string root = kv.Value.TrimEnd('\\', '/'), cur = kv.Key;
-                while (cur != null && cur.TrimEnd('\\', '/').Length > root.Length && cur.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                string root = kv.Value.TrimEnd('\\', '/') + Path.DirectorySeparatorChar, cur = kv.Key;
+                while (cur != null && cur.StartsWith(root, StringComparison.OrdinalIgnoreCase))
                 {
-                    try { if (Directory.Exists(cur) && Directory.GetFileSystemEntries(cur).Length == 0) Directory.Delete(cur); else break; } catch { break; }
+                    try
+                    {
+                        var d = new DirectoryInfo(cur);
+                        if (!d.Exists || (d.Attributes & FileAttributes.ReparsePoint) != 0 || d.GetFileSystemInfos().Length != 0) break;
+                        d.Delete();
+                    }
+                    catch { break; }
                     cur = Path.GetDirectoryName(cur);
                 }
             }
-            try { System.IO.File.Move(file, file + ".done"); } catch { }
+            try
+            {
+                if (pending.Count > 0)
+                {
+                    pending.Reverse();
+                    DurableText.Write(file, string.Join(Environment.NewLine, pending) + Environment.NewLine);
+                }
+                else
+                {
+                    System.IO.File.Move(file, file + ".done");
+                    res.UndoFile = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Error("Organizer undo journal", ex);
+                res.Skipped.Add("Recovery|err_undo_record");
+            }
             return res;
         }
+
     }
 
     // ===================================================================== MEMORY

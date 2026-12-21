@@ -3,8 +3,8 @@ class T {
   static List<string> CleanTargetsDefaults(){ return Cleaner.CreateTargets().Where(x=>x.Default).Select(x=>x.Key).ToList(); }
   static int fails=0;
   static void Check(bool ok, string what){ Console.WriteLine((ok?"PASS ":"FAIL ")+what); if(!ok) fails++; }
-  static void Main(){
-    string root=Path.Combine(Path.GetTempPath(),"kt"); if(Directory.Exists(root)) Directory.Delete(root,true);
+  static int Main(){
+    string root=Path.Combine(Path.GetTempPath(),"kemas-tests-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
     // --- custom rules
     var rules=new List<OrgRule>{ new OrgRule("Gambar Saya", ".JPG, png;*.webp"), new OrgRule("Projek/Edit", "prproj aep"), new OrgRule("", "zip") };
     var map=Organizer.BuildMap(rules);
@@ -25,9 +25,28 @@ class T {
     var res=Organizer.Run(plan,()=>false,null);
     Check(res.Moved==4 && res.Skipped.Count==1 && res.Skipped[0].StartsWith("c.prproj|"), "run: moved 4, missing file reported ("+string.Join(",",res.Skipped)+")");
     Check(File.Exists(Path.Combine(dl,"Gambar Saya","a (1).jpg")), "name clash -> 'a (1).jpg'");
-    var und=Organizer.Undo(Organizer.LastUndoFile(),null);
+    var und=Organizer.Undo(res.UndoFile,null);
     Check(und.Moved==4 && File.Exists(Path.Combine(dl,"a.jpg")) && File.ReadAllText(Path.Combine(dl,"Gambar Saya","a.jpg"))=="old", "undo restores files, keeps pre-existing file");
     Check(!Directory.Exists(Path.Combine(dl,"Lain-lain")), "undo removes folders it emptied");
+    // --- undo checkpoints: a conflict must not consume the recovery record
+    var tx=Path.Combine(root,"retry"); var outDir=Path.Combine(tx,"Sorted"); Directory.CreateDirectory(tx);
+    var srcA=Path.Combine(tx,"conflict.txt"); var srcB=Path.Combine(tx,"clear.txt");
+    File.WriteAllText(srcA,"original"); File.WriteAllText(srcB,"other");
+    var moved=Organizer.Run(new List<PlanItem> {
+        new PlanItem { Source=srcA, DestDir=outDir, File="conflict.txt" },
+        new PlanItem { Source=srcB, DestDir=outDir, File="clear.txt" } },null,null);
+    Check(moved.Moved==2 && File.Exists(moved.UndoFile) && Organizer.UndoCount(moved.UndoFile)==2, "moves have a persistent recovery journal");
+    File.WriteAllText(srcA,"newer file");
+    var partial=Organizer.Undo(moved.UndoFile,null);
+    Check(partial.Moved==1 && partial.Skipped.Count==1 && Organizer.UndoCount(moved.UndoFile)==1 && File.ReadAllText(srcA)=="newer file" && File.ReadAllText(srcB)=="other", "partial undo preserves both files and retries only the blocked entry");
+    File.Delete(srcA);
+    var retry=Organizer.Undo(moved.UndoFile,null);
+    Check(retry.Moved==1 && retry.UndoFile==null && File.ReadAllText(srcA)=="original" && !File.Exists(moved.UndoFile), "retry restores remaining item and retires journal");
+    var atomic=Path.Combine(root,"settings-fixture.json");
+    DurableText.Write(atomic,"first");
+    DurableText.Write(atomic,"changed",atomic+".bak");
+    Check(File.ReadAllText(atomic)=="changed" && File.ReadAllText(atomic+".bak")=="first", "atomic write retains previous settings");
+    Check(Cleaner.CreateTargets().Where(item=>new[]{"recycle","prefetch","winupdate"}.Contains(item.Key)).All(Cleaner.ManualOnly), "optional system categories excluded from unattended cleaning");
     // --- date folders
     var dplan=Organizer.Plan(new List<OrgFolder>{ new OrgFolder("D",dl,true,true) },rules,"x",1);
     Check(dplan.All(p=>p.Destination.EndsWith("2026-03")), "date format 2026-03");
@@ -66,7 +85,11 @@ class T {
     Check(prof.Rules.Count==s.OrgRules.Count && prof.OthersName=="Lain" && prof.DateFormat==2, "export/import profile roundtrip");
     var old=Json.Read<Settings>("{\"Theme\":\"light\"}"); old.FillDefaults();
     Check(old.Theme=="light" && old.OrgRules.Count>0 && old.Language=="en" && old.AutoClean=="off", "old/partial settings files get defaults ("+old.Language+","+old.AutoClean+")");
+    foreach (var journal in new[] { res.UndoFile, moved.UndoFile })
+      if (journal != null && File.Exists(journal+".done")) File.Delete(journal+".done");
+    Directory.Delete(root,true);
     Console.WriteLine(fails==0?"ALL PASSED":fails+" FAILED");
+    return fails==0 ? 0 : 1;
   }
   static void AppInfoOverride(){}
 }

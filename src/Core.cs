@@ -223,12 +223,12 @@ namespace Kemas
         public static Settings Load()
         {
             Settings s = null;
-            try
+            foreach (var path in new[] { AppInfo.SettingsFile, AppInfo.SettingsFile + ".bak" })
             {
-                if (File.Exists(AppInfo.SettingsFile))
-                    s = Json.Read<Settings>(File.ReadAllText(AppInfo.SettingsFile, Encoding.UTF8));
+                try { if (File.Exists(path)) s = Json.Read<Settings>(File.ReadAllText(path, Encoding.UTF8)); }
+                catch (Exception ex) { Log.Error("Settings.Load", ex); }
+                if (s != null) break;
             }
-            catch (Exception ex) { Log.Error("Settings.Load", ex); }
             if (s == null) s = new Settings();
             s.FillDefaults();
             return s;
@@ -239,10 +239,7 @@ namespace Kemas
             try
             {
                 Directory.CreateDirectory(AppInfo.DataDir);
-                string tmp = AppInfo.SettingsFile + ".tmp";
-                File.WriteAllText(tmp, Json.Write(this), Encoding.UTF8);
-                if (File.Exists(AppInfo.SettingsFile)) File.Delete(AppInfo.SettingsFile);
-                File.Move(tmp, AppInfo.SettingsFile);
+                DurableText.Write(AppInfo.SettingsFile, Json.Write(this), AppInfo.SettingsFile + ".bak");
             }
             catch (Exception ex) { Log.Error("Settings.Save", ex); }
         }
@@ -285,7 +282,7 @@ namespace Kemas
                 {
                     Directory.CreateDirectory(AppInfo.DataDir);
                     if (items.Count > 200) items.RemoveRange(200, items.Count - 200);
-                    File.WriteAllText(FilePath, Json.Write(new HistFile { Items = items }), Encoding.UTF8);
+                    DurableText.Write(FilePath, Json.Write(new HistFile { Items = items }));
                 }
                 catch (Exception ex) { Log.Error("History.Save", ex); }
             }
@@ -293,14 +290,38 @@ namespace Kemas
         public static HistEntry Add(string kind, string title, string detail, string receipt = "", string undo = "")
         {
             var e = new HistEntry { Time = DateTime.Now.ToString("s"), Kind = kind, Title = title, Detail = detail, Receipt = receipt ?? "", Undo = undo ?? "" };
-            var l = Load(); l.Insert(0, e); Save(l);
+            lock (gate) { var l = Load(); l.Insert(0, e); Save(l); }
             return e;
         }
         public static void MarkUndone(string undo)
         {
-            var l = Load(); bool ch = false;
-            foreach (var e in l) if (e.Undo == undo && !e.Undone) { e.Undone = true; ch = true; }
-            if (ch) Save(l);
+            lock (gate)
+            {
+                var l = Load(); bool ch = false;
+                foreach (var e in l) if (e.Undo == undo && !e.Undone) { e.Undone = true; ch = true; }
+                if (ch) Save(l);
+            }
+        }
+    }
+
+    internal static class DurableText
+    {
+        public static void Write(string path, string text, string backup = null)
+        {
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var writer = new StreamWriter(stream, new UTF8Encoding(false)))
+                {
+                    writer.Write(text);
+                    writer.Flush();
+                    stream.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, backup);
+                else File.Move(temp, path);
+            }
+            finally { try { if (File.Exists(temp)) File.Delete(temp); } catch { } }
         }
     }
 

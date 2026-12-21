@@ -57,6 +57,7 @@ namespace Kemas
                 // already running: bring the existing window forward (unless we are a fresh update restarting)
                 if (!has("--updated") && !has("--elevated")) { showSignal.Set(); return 0; }
                 for (int i = 0; i < 40 && !created; i++) { Thread.Sleep(150); try { created = mutex.WaitOne(0); } catch (AbandonedMutexException) { created = true; } }
+                if (!created) { showSignal.Set(); return 1; }
             }
 
             Installer.CleanupOldFiles();
@@ -246,12 +247,12 @@ namespace Kemas
             try
             {
                 var s = Settings.Current;
-                var c = new Cleaner { SkipRecentTemp = s.SkipRecentTemp, RemoveLockedAtRestart = s.RemoveLockedAtRestart };
+                var c = new Cleaner { SkipRecentTemp = true, RemoveLockedAtRestart = false };
                 var sel = s.CleanSelection;
                 foreach (var t in Cleaner.CreateTargets())
                 {
                     bool on = sel != null ? sel.Contains(t.Key) : t.Default;
-                    if (!on || t.Key == "winupdate" || Cleaner.IsDeep(t)) continue;   // never touch update files or deep items unattended
+                    if (!on || Cleaner.ManualOnly(t)) continue;   // Never apply review-only categories unattended.
                     try { freed += c.Clean(t).Freed; } catch (Exception ex) { Log.Error("AutoClean " + t.Key, ex); }
                 }
                 s.LastClean = DateTime.Now.ToString("dd MMM, HH:mm", L.Culture);

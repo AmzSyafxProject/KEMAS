@@ -26,7 +26,7 @@ namespace Kemas
         // ================================================================ cleaner rows
         static bool OptionalClean(CleanTarget t)
         {
-            return Cleaner.IsDeep(t) || t.Key == "recycle" || t.Key == "prefetch" || t.Key == "winupdate";
+            return Cleaner.ManualOnly(t);
         }
         void BuildCleanerRows()
         {
@@ -60,14 +60,10 @@ namespace Kemas
                 mid.Children.Add(cb); mid.Children.Add(desc);
                 if (lockedRow)
                 {
-                    var ab = new Button { Content = L.T("admin_run_btn"), Margin = new Thickness(30, 6, 0, 0), Padding = new Thickness(12, 4, 12, 4), HorizontalAlignment = HorizontalAlignment.Left, FontSize = 14 };
-                    ab.Click += (s2, e2) =>
-                    {
-                        if (MessageBox.Show(L.T("admin_run_q"), "KEMAS", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
-                        if (Cleaner.RelaunchAsAdmin()) Application.Current.Shutdown();
-                        else MessageBox.Show(L.T("admin_run_fail"), "KEMAS", MessageBoxButton.OK, MessageBoxImage.Information);
-                    };
-                    mid.Children.Add(ab);
+                    var hint = new TextBlock { Text = L.T("store_clean_limit"), FontSize = 12.5, Margin = new Thickness(30, 6, 0, 0), TextWrapping = TextWrapping.Wrap };
+                    hint.SetResourceReference(TextBlock.TextProperty, "L_store_clean_limit");
+                    hint.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+                    mid.Children.Add(hint);
                 }
                 Grid.SetColumn(mid, 1); g.Children.Add(mid);
                 var right = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(18, 0, 0, 0), MinWidth = 110 };
@@ -808,7 +804,7 @@ namespace Kemas
                     {
                         string detail = tt.IsDns ? L.T("refreshed") : string.Format(L.T("freed_x"), Fmt.Size(rr.Freed));
                         if (rr.State == ItemState.Skipped) detail = L.T("skipped");
-                        SetOvItem(tt.Key, rr.State == ItemState.Done && rr.Locked > 0 ? ItemState.Done : rr.State, detail);
+                        SetOvItem(tt.Key, rr.State, detail);
                         OvProgress(k * 100.0 / total);
                         TB("EngFound").Text = Fmt.Size(soFar);
                         SetTargetSize(tt);
@@ -1278,7 +1274,13 @@ namespace Kemas
                 if (lastFolder != null) { var lf = lastFolder; Ui(() => SetOvItem("org_" + lf, ItemState.Done, L.T("done_word"))); }
             }, () =>
             {
-                if (res == null) res = new OrgOutcome();
+                if (res == null)
+                {
+                    ShowDone(L.T("org_failed"), L.T("err_undo_record"), 0, true, L.T("files_tidied"),
+                        new List<Tuple<string, string>>(), new List<Tuple<string, bool>> { Tuple.Create(L.T("err_undo_record"), true) }, "error");
+                    RefreshHistory();
+                    return;
+                }
                 foreach (var g in groups)
                 {
                     int bad = res.Skipped.Count(s => g.Any(x => s.StartsWith(x.File + "|")));
@@ -1301,6 +1303,7 @@ namespace Kemas
 
         void RequestUndo()
         {
+            if (busy) { Toast(L.T("please_wait"), "E916"); return; }
             var f = Organizer.LastUndoFile();
             if (f == null) { Ask(L.T("nothing_undo"), L.T("nothing_undo_d"), "OK", "E946", false, null); return; }
             int n = Organizer.UndoCount(f);
@@ -1314,14 +1317,22 @@ namespace Kemas
                     res = Organizer.Undo(f, (i, total) => { if (i % 3 == 0 || i == total) Ui(() => OvProgress(i * 100.0 / total)); });
                 }, () =>
                 {
-                    if (res == null) res = new OrgOutcome();
-                    SetOvItem("undo", res.Skipped.Count > 0 ? ItemState.Partial : ItemState.Done, string.Format(L.T("restored_n"), res.Moved));
+                    if (res == null)
+                    {
+                        SetOvItem("undo", ItemState.Skipped, L.T("undo_retry_body"));
+                        ShowDone(L.T("undo_incomplete"), L.T("undo_retry_body"), 0, true, L.T("files_restored"),
+                            new List<Tuple<string, string>>(), new List<Tuple<string, bool>> { Tuple.Create(L.T("undo_retry_body"), true) }, "error");
+                        RefreshHistory();
+                        return;
+                    }
+                    bool pending = res.UndoFile != null || res.Skipped.Count > 0;
+                    SetOvItem("undo", pending ? ItemState.Partial : ItemState.Done, string.Format(L.T("restored_n"), res.Moved));
                     var notes = res.Skipped.Take(25).Select(s => { var a = s.Split('|'); return Tuple.Create(a[0] + ": " + NoteText(a.Length > 1 ? a[1] : ""), true); }).ToList();
                     var chips = new List<Tuple<string, string>> { Tuple.Create(string.Format(L.T("chip_restored"), res.Moved), "good") };
                     if (res.Skipped.Count > 0) chips.Add(Tuple.Create(string.Format(L.T("chip_skipped"), res.Skipped.Count), "warn"));
-                    ShowDone(L.T("undo_done"), L.T("undo_done_sub"), res.Moved, true, L.T("files_restored"), chips, notes);
+                    ShowDone(L.T(pending ? "undo_incomplete" : "undo_done"), L.T(pending ? "undo_retry_body" : "undo_done_sub"), res.Moved, true, L.T("files_restored"), chips, notes, pending ? "partial" : "done");
                     Log(string.Format(L.T("restored_n"), res.Moved));
-                    History.MarkUndone("org:" + f);
+                    if (!pending) History.MarkUndone("org:" + f);
                     History.Add("undo", L.T("hist_undo_org"), string.Format(L.T("restored_n"), res.Moved));
                     RefreshHistory();
                 });
