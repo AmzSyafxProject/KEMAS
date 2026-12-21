@@ -106,16 +106,19 @@ namespace Kemas
                 new Cat { Id = "rc", Color = "#F5822E", Glyph = "E777", En = "Recovery", Ms = "Pemulihan", Items = new[] { "NavRecover", "NavRestore" } },
             };
             // pages reached from a category overview rather than the sidebar
-            Hidden = new Dictionary<string, string> { { "NavOrg", "cl" }, { "NavEmpty", "cl" }, { "NavResidual", "cl" }, { "NavDownloads", "cl" }, { "NavRam", "pf" }, { "NavProfiles", "pf" }, { "NavBattery", "pf" }, { "NavTimeline", "ov" } };
+            Hidden = new Dictionary<string, string> { { "NavEmpty", "cl" }, { "NavResidual", "cl" }, { "NavDownloads", "cl" }, { "NavRam", "pf" }, { "NavProfiles", "pf" }, { "NavBattery", "pf" }, { "NavTimeline", "ov" } };
             var stack = E<StackPanel>("NavStack");
             Func<string, RadioButton> take = n => { var r = E<RadioButton>(n); var p = r.Parent as Panel; if (p != null) p.Children.Remove(r); return r; };
             var home = take("NavDash");
+            var organizer = take("NavOrg");
+            organizer.SetResourceReference(ContentControl.ContentProperty, "L_org_title");
             stack.Children.Clear();
             sectionLabels.Clear();
             var open = new HashSet<string>((S.NavOpen ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
             stack.Children.Add(SectionLabel("MAIN", "UTAMA", true));
             stack.Children.Add(home);
-            foreach (var group in new[] { new[] { "MONITORING", "PEMANTAUAN", "ov", "pf", "st" }, new[] { "MANAGEMENT", "PENGURUSAN", "cl", "pr", "ut", "rc" } })
+            stack.Children.Add(organizer);
+            foreach (var group in new[] { new[] { "PC CARE", "PENJAGAAN PC", "cl", "st", "rc" }, new[] { "ADVANCED", "LANJUTAN", "ov", "pf", "pr", "ut" } })
             {
                 stack.Children.Add(SectionLabel(group[0], group[1], false));
                 foreach (var id in group.Skip(2))
@@ -174,8 +177,8 @@ namespace Kemas
             var root = new Grid { Height = 44, Background = Brushes.Transparent }; cat.Root = root;
             cat.Bar = new Border { Width = 4, Height = 26, CornerRadius = new CornerRadius(2), HorizontalAlignment = HorizontalAlignment.Left, Opacity = 0, Background = (Brush)W.FindResource("BrandBar") };
             cat.Hover = new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(12, 0, 0, 0), Opacity = 0 }; cat.Hover.SetResourceReference(Border.BackgroundProperty, "HoverBrush");
-            cat.Sel = new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(12, 0, 0, 0), Opacity = 0, Background = (Brush)W.FindResource("NavPill"),
-                Effect = new System.Windows.Media.Effects.DropShadowEffect { Color = Color.FromRgb(0x2F, 0x6B, 0xF0), BlurRadius = 18, ShadowDepth = 4, Direction = 270, Opacity = 0.38 } };
+            cat.Sel = new Border { CornerRadius = new CornerRadius(8), Margin = new Thickness(12, 0, 0, 0), Opacity = 0 };
+            cat.Sel.SetResourceReference(Border.BackgroundProperty, "NavSelBrush");
             cat.Ring = new Border { CornerRadius = new CornerRadius(12), Margin = new Thickness(12, 0, 0, 0), BorderThickness = new Thickness(2), Opacity = 0 }; cat.Ring.SetResourceReference(Border.BorderBrushProperty, "CyanBrush");
             root.Children.Add(cat.Bar); root.Children.Add(cat.Hover); root.Children.Add(cat.Sel); root.Children.Add(cat.Ring);
             var g = new Grid { Margin = new Thickness(19, 0, 8, 0) };
@@ -213,10 +216,7 @@ namespace Kemas
             c.Hover.BeginAnimation(UIElement.OpacityProperty, Anim(c.Hover.Opacity, on && !sel ? 1 : 0, on ? 160 : 200));
             if (!on || sel) { if (!sel) c.Label.SetResourceReference(TextBlock.ForegroundProperty, c == CatOf("Nav" + currentPage.Substring(4)) ? "TextBrush" : "SideTextBrush"); }
             else c.Label.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-            if (S.ReducedMotion) return;
-            double to = on ? 1.07 : 1;
-            c.TileScale.BeginAnimation(ScaleTransform.ScaleXProperty, Anim(c.TileScale.ScaleX, to, 160));
-            c.TileScale.BeginAnimation(ScaleTransform.ScaleYProperty, Anim(c.TileScale.ScaleY, to, 160));
+
         }
         bool HeaderActive(Cat c) { return c.Landing != null && !c.Items.Contains(c.Landing) && currentPage == "Page" + c.Landing.Substring(3); }
         void HeaderClick(Cat c)
@@ -281,18 +281,20 @@ namespace Kemas
                 if (S.ReducedMotion || Math.Abs(c.Sel.Opacity - to) < 0.01) { c.Sel.BeginAnimation(UIElement.OpacityProperty, null); c.Bar.BeginAnimation(UIElement.OpacityProperty, null); c.Sel.Opacity = to; c.Bar.Opacity = to; }
                 else { c.Sel.BeginAnimation(UIElement.OpacityProperty, Anim(c.Sel.Opacity, to, 200)); c.Bar.BeginAnimation(UIElement.OpacityProperty, Anim(c.Bar.Opacity, to, 200)); }
                 if (sel) c.Hover.Opacity = 0;
-                var col = (Color)ColorConverter.ConvertFromString(c.Color);
+
                 if (sel)
                 {
-                    c.Label.Foreground = Brushes.White; c.Icon.Foreground = Brushes.White; c.Chevron.Foreground = Brushes.White;
-                    c.TileBg.Background = new SolidColorBrush(Color.FromArgb(0x33, 255, 255, 255));
+                    c.Label.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
+                    c.Icon.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
+                    c.Chevron.SetResourceReference(TextBlock.ForegroundProperty, "AccentTextBrush");
+                    c.TileBg.SetResourceReference(Border.BackgroundProperty, "IconTile");
                 }
                 else
                 {
                     c.Label.SetResourceReference(TextBlock.ForegroundProperty, inside ? "TextBrush" : "SideTextBrush");
-                    c.Icon.Foreground = new SolidColorBrush(col);
+                    c.Icon.SetResourceReference(TextBlock.ForegroundProperty, "SideTextBrush");
                     c.Chevron.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                    c.TileBg.Background = new LinearGradientBrush(Color.FromArgb(0x30, col.R, col.G, col.B), Color.FromArgb(0x18, col.R, col.G, col.B), 90);
+                    c.TileBg.Background = Brushes.Transparent;
                 }
                 c.Label.FontWeight = sel || inside ? FontWeights.SemiBold : FontWeights.Medium;
             }
@@ -313,7 +315,7 @@ namespace Kemas
             if (cats == null || on == compact) return;
             compact = on;
             var side = E<Border>("SideBar");
-            double w = on ? 72 : 276;
+            double w = on ? 76 : 244;
             if (S.ReducedMotion || !side.IsLoaded) { side.BeginAnimation(FrameworkElement.WidthProperty, null); side.Width = w; }
             else side.BeginAnimation(FrameworkElement.WidthProperty, Anim(side.ActualWidth > 0 ? side.ActualWidth : side.Width, w, 240, new System.Windows.Media.Animation.QuarticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseInOut }));
             E<DockPanel>("SideDock").Margin = on ? new Thickness(0, dense ? 12 : 16, 10, dense ? 8 : 12) : new Thickness(8, dense ? 12 : 16, 14, dense ? 8 : 12);
@@ -323,7 +325,7 @@ namespace Kemas
             E<FrameworkElement>("VerCard").Visibility = on ? Visibility.Collapsed : Visibility.Visible;
             if (on) E<FrameworkElement>("UpdateChip").Visibility = Visibility.Collapsed;
             else if (pendingUpdate != null) E<FrameworkElement>("UpdateChip").Visibility = Visibility.Visible;
-            var navs = new List<RadioButton> { E<RadioButton>("NavDash"), E<RadioButton>("NavSettings"), E<RadioButton>("NavAbout") };
+            var navs = new List<RadioButton> { E<RadioButton>("NavDash"), E<RadioButton>("NavOrg"), E<RadioButton>("NavSettings"), E<RadioButton>("NavAbout") };
             foreach (var r in navs)
             {
                 r.ClipToBounds = on;
@@ -372,7 +374,7 @@ namespace Kemas
             if (want == dense && E<RadioButton>("NavDash").Height > 0) return;
             dense = want;
             double h = dense ? 38 : 44;
-            foreach (var n in new[] { "NavDash", "NavSettings", "NavAbout" }) E<RadioButton>(n).Height = h;
+            foreach (var n in new[] { "NavDash", "NavOrg", "NavSettings", "NavAbout" }) E<RadioButton>(n).Height = h;
             foreach (var c in cats)
             {
                 c.Root.Height = h;
@@ -392,7 +394,7 @@ namespace Kemas
         }
         void AutoCompact(double width)
         {
-            bool want = S.SideCompact || width < 1000;
+            bool want = S.SideCompact || width < 1100;
             if (want != compact) SetCompact(want);
         }
 

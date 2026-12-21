@@ -946,14 +946,22 @@ namespace Kemas
         void LayoutDash(double w)
         {
             if (w <= 0) return;
-            int mode = w >= 1000 ? 2 : w >= 760 ? 1 : 0;
+            int mode = w >= 900 ? 2 : w >= 760 ? 1 : 0;
             if (mode == dashMode) return; dashMode = mode;
             var actions = E<FrameworkElement>("HeroActions");
             var text = E<FrameworkElement>("HeroText");
-            if (mode == 2) { Grid.SetRow(actions, 0); Grid.SetColumn(actions, 2); actions.Margin = new Thickness(0); actions.HorizontalAlignment = HorizontalAlignment.Stretch; }
-            else { Grid.SetRow(actions, 1); Grid.SetColumn(actions, 1); actions.Margin = new Thickness(28, 18, 0, 0); actions.HorizontalAlignment = HorizontalAlignment.Left; }
-            text.Margin = new Thickness(28, 0, mode == 2 ? 20 : 0, 0);
-            E<FrameworkElement>("HeroOrbit").Visibility = mode == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (mode == 2)
+            {
+                Grid.SetRow(actions, 0); Grid.SetColumn(actions, 2); Grid.SetColumnSpan(actions, 1);
+                actions.Margin = new Thickness(0); actions.HorizontalAlignment = HorizontalAlignment.Stretch;
+            }
+            else
+            {
+                Grid.SetRow(actions, 1); Grid.SetColumn(actions, 0); Grid.SetColumnSpan(actions, 3);
+                actions.Margin = new Thickness(0, 16, 0, 0);
+                actions.HorizontalAlignment = mode == 0 ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
+            }
+            text.Margin = new Thickness(20, 0, mode == 2 ? 20 : 0, 0);
             E<UniformGrid>("DashMetrics").Columns = mode == 0 ? 1 : 2;
             var sto = E<FrameworkElement>("StoCard"); var tips = E<FrameworkElement>("TipsCard"); var bottom = E<Grid>("DashBottom");
             if (mode == 0)
