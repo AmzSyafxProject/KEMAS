@@ -498,7 +498,11 @@
               <Grid>
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
                 <ContentPresenter Content="{TemplateBinding Tag}" VerticalAlignment="Center"/>
-                <ContentPresenter Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                <ContentPresenter Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center">
+                  <ContentPresenter.ContentTemplate>
+                    <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate>
+                  </ContentPresenter.ContentTemplate>
+                </ContentPresenter>
               </Grid>
             </Border>
             <ControlTemplate.Triggers>
