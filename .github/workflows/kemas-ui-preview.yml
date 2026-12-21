@@ -51,7 +51,7 @@ jobs:
                     app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                     var cases = mode == "light"
                         ? new[] { "Dash:1200", "AllTools:1200", "Clean:1200", "Org:1200", "Settings:1200" }
-                        : new[] { "AllTools:1200", "Org:900", "Settings:900" };
+                        : new[] { "Dash:900", "AllTools:1200", "Clean:900", "Org:900", "Settings:900" };
                     var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                     foreach (var route in cases) {
                       var pair = route.Split(':');
@@ -71,6 +71,14 @@ jobs:
                       w.Dispatcher.Invoke(DispatcherPriority.Background, new Action(() => { }));
                       var page = typeof(MainWin).GetField("currentPage", flags);
                       if (page == null || (string)page.GetValue(main) != "Page" + name) throw new InvalidOperationException("Navigation did not open " + name);
+                      if (name == "Dash") {
+                        var start = (System.Windows.Controls.TextBlock)w.FindName("HomeScanTitle");
+                        if (start == null || string.IsNullOrWhiteSpace(start.Text)) throw new InvalidOperationException("Home scan empty state missing");
+                      }
+                      if (name == "Clean") {
+                        var optional = (System.Windows.Controls.Expander)w.FindName("CleanAdvanced");
+                        if (optional == null || optional.IsExpanded) throw new InvalidOperationException("Advanced cleanup should be collapsed initially");
+                      }
                       var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
                       bitmap.Render(root);
                       var png = new PngBitmapEncoder();

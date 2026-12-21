@@ -35,6 +35,36 @@ namespace Kemas
         {
             map = new Dictionary<string, string[]>();
             // ---- general
+            A("home_heading", "Keep your PC tidy", "Jaga PC anda");
+            A("home_scan_start", "READY TO SCAN", "SEDIA UNTUK IMBAS");
+            A("home_scan_progress", "SCAN IN PROGRESS", "IMBASAN SEDANG BERJALAN");
+            A("home_scan_done", "LAST COMPLETE SCAN", "IMBASAN LENGKAP TERAKHIR");
+            A("home_scan_partial", "INCOMPLETE SCAN", "IMBASAN TAK LENGKAP");
+            A("home_scan_amount", "{0} found for review", "{0} ditemui untuk disemak");
+            A("home_scan_zero", "No cleanup items found", "Tiada item pembersihan ditemui");
+            A("home_start_title", "Check what can be cleaned", "Semak apa yang boleh dibersihkan");
+            A("home_start_d", "Scan temporary files and caches first. You choose what to remove afterward.", "Imbas fail sementara dan cache dahulu. Awak pilih apa yang hendak dibuang selepas itu.");
+            A("home_progress_title", "Checking files and caches", "Menyemak fail dan cache");
+            A("home_progress_d", "Nothing is being deleted during the scan.", "Tiada apa yang dipadam semasa imbasan.");
+            A("home_partial_title", "Scan didn't finish", "Imbasan belum selesai");
+            A("home_partial_d", "Run another scan for a complete result.", "Imbas semula untuk dapatkan keputusan lengkap.");
+            A("home_review_d", "Check the list and choose what to clean. Nothing has been removed by the scan.", "Semak senarai dan pilih apa yang hendak dibersihkan. Imbasan tak memadam apa-apa.");
+            A("home_scan", "Scan PC", "Imbas PC");
+            A("home_review", "Review files", "Semak fail");
+            A("home_tasks", "Quick access", "Akses pantas");
+            A("home_tasks_d", "Open the tool you need without digging through menus.", "Buka alat yang diperlukan tanpa mencari dalam banyak menu.");
+            A("home_org_d", "Preview how Downloads, Pictures and other folders will be sorted.", "Pratonton susunan Muat Turun, Gambar dan folder lain.");
+            A("home_open_org", "Organize files", "Susun fail");
+            A("home_history", "History & recovery", "Sejarah & pemulihan");
+            A("home_history_d", "See earlier changes and undo supported actions.", "Semak perubahan terdahulu dan batalkan tindakan yang disokong.");
+            A("home_open_history", "Open history", "Buka sejarah");
+            A("home_advanced", "Advanced tools", "Alat lanjutan");
+            A("home_advanced_d", "Find RAM, Startup, duplicate files and other specialist tools in one place.", "Cari RAM, Permulaan, fail pendua dan alat lain di satu tempat.");
+            A("home_open_tools", "Browse tools", "Lihat alat");
+            A("home_open", "Open", "Buka");
+            A("home_disk_wait", "Checking storage…", "Menyemak storan…");
+            A("home_advanced_clean", "Advanced cleanup options", "Pilihan pembersihan lanjutan");
+            A("home_advanced_clean_d", "Select optional items individually. Some actions can't be undone.", "Pilih item pilihan satu per satu. Sesetengah tindakan tak boleh dibatalkan.");
             A("tagline", "Your PC, Kemas.", "PC anda, Kemas.");
             A("greet", "Hi, {0}", "Hai, {0}");
             A("greet_morning", "Good morning ☀", "Selamat pagi ☀");

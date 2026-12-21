@@ -366,6 +366,10 @@ namespace Kemas
 
             BT("BtnSmart").Click += (s, e) => RequestClean(true);
             BT("BtnDashScan").Click += (s, e) => StartScan(true);
+            BT("HomeReview").Click += (s, e) => Go("NavClean");
+            BT("HomeOrganize").Click += (s, e) => Go("NavOrg");
+            BT("HomeHistory").Click += (s, e) => Go("NavRecover");
+            BT("HomeTools").Click += (s, e) => Go("NavAllTools");
             BT("QaClean").Click += (s, e) => E<RadioButton>("NavClean").IsChecked = true;
             BT("QaOrg").Click += (s, e) => E<RadioButton>("NavMap").IsChecked = true;
             E<FrameworkElement>("DashRoot").SizeChanged += (s2, e2) => LayoutDash(e2.NewSize.Width);
@@ -450,7 +454,7 @@ namespace Kemas
             BT("BtnSelAll").Click += (s, e) =>
             {
                 // standard items only - deep items are picked one by one or through Deep Clean
-                var std = targets.Where(t => !Cleaner.IsDeep(t)).Select(t => targetChecks[t.Key]).ToList();
+                var std = targets.Where(t => !OptionalClean(t) && targetChecks[t.Key].IsEnabled).Select(t => targetChecks[t.Key]).ToList();
                 bool all = std.All(c => c.IsChecked == true);
                 foreach (var c in std) c.IsChecked = !all;
             };
@@ -642,6 +646,7 @@ namespace Kemas
         void RefreshTexts()
         {
             UpdateGreeting();
+            RefreshHomeScan();
             var ci = L.Culture;
             TB("DateText").Text = DateTime.Now.ToString("dddd, d MMMM yyyy", ci) + "  ·  " + L.T("tagline");
             TB("MotionDesc").Text = S.ReducedMotion ? L.T("motion_reduced") : string.Format(L.T("motion_full"), App.RefreshRate);
@@ -678,10 +683,8 @@ namespace Kemas
 
         void UpdateGreeting()
         {
-            string name = string.IsNullOrWhiteSpace(S.DisplayName) ? UserName.Detect() : S.DisplayName.Trim();
-            int h = DateTime.Now.Hour;
-            string part = h < 12 ? L.T("greet_morning") : h < 18 ? L.T("greet_afternoon") : L.T("greet_evening");
-            TB("Greeting").Text = part.Replace(" \u2600", "") + ", " + name;
+            string name = (S.DisplayName ?? "").Trim();
+            TB("Greeting").Text = name.Length == 0 ? L.T("home_heading") : string.Format(L.T("greet"), name);
         }
 
         // ================================================================ save
@@ -941,40 +944,24 @@ namespace Kemas
         DateTime lastScanAt = DateTime.MinValue;
         long diskUsedB, diskTotalB;
         int dashMode = -1;
-        /// Home reflows with the real width instead of scaling text down: wide = hero in one row and two columns below,
-        /// narrow = actions under the text and everything in one column. Text sizes never change.
         void LayoutDash(double w)
         {
             if (w <= 0) return;
-            int mode = w >= 860 ? 2 : w >= 760 ? 1 : 0;
+            int mode = w >= 680 ? 2 : 1;
             if (mode == dashMode) return; dashMode = mode;
-            var actions = E<FrameworkElement>("HeroActions");
-            var text = E<FrameworkElement>("HeroText");
-            if (mode == 2)
-            {
-                Grid.SetRow(actions, 0); Grid.SetColumn(actions, 2); Grid.SetColumnSpan(actions, 1);
-                actions.Margin = new Thickness(0); actions.HorizontalAlignment = HorizontalAlignment.Stretch;
-            }
-            else
-            {
-                Grid.SetRow(actions, 1); Grid.SetColumn(actions, 0); Grid.SetColumnSpan(actions, 3);
-                actions.Margin = new Thickness(0, 16, 0, 0);
-                actions.HorizontalAlignment = mode == 0 ? HorizontalAlignment.Stretch : HorizontalAlignment.Left;
-            }
-            text.Margin = new Thickness(20, 0, mode == 2 ? 20 : 0, 0);
-            E<UniformGrid>("DashMetrics").Columns = mode == 0 ? 1 : 2;
-            var sto = E<FrameworkElement>("StoCard"); var tips = E<FrameworkElement>("TipsCard"); var bottom = E<Grid>("DashBottom");
-            if (mode == 0)
-            {
-                bottom.ColumnDefinitions[1].Width = new GridLength(0); bottom.ColumnDefinitions[2].Width = new GridLength(0);
-                Grid.SetRow(tips, 1); Grid.SetColumn(tips, 0); tips.Margin = new Thickness(0, 16, 0, 0);
-            }
-            else
-            {
-                bottom.ColumnDefinitions[1].Width = new GridLength(16); bottom.ColumnDefinitions[2].Width = new GridLength(1, GridUnitType.Star);
-                Grid.SetRow(tips, 0); Grid.SetColumn(tips, 2); tips.Margin = new Thickness(0);
-            }
-            Grid.SetRow(sto, 0); Grid.SetColumn(sto, 0);
+            E<UniformGrid>("HomeTasks").Columns = mode;
+        }
+
+        int homeScanState; // 0 not scanned, 1 scanning, 2 completed, 3 incomplete
+        void RefreshHomeScan()
+        {
+            TB("HomeScanTag").Text = L.T(homeScanState == 2 ? "home_scan_done" : homeScanState == 1 ? "home_scan_progress" : homeScanState == 3 ? "home_scan_partial" : "home_scan_start");
+            TB("HomeScanTitle").Text = homeScanState == 2
+                ? junkTotal > 0 ? string.Format(L.T("home_scan_amount"), Fmt.Size(junkTotal)) : L.T("home_scan_zero")
+                : L.T(homeScanState == 1 ? "home_progress_title" : homeScanState == 3 ? "home_partial_title" : "home_start_title");
+            TB("HomeScanDetail").Text = L.T(homeScanState == 2 ? "home_review_d" : homeScanState == 1 ? "home_progress_d" : homeScanState == 3 ? "home_partial_d" : "home_start_d");
+            BT("HomeReview").Visibility = homeScanState == 2 ? Visibility.Visible : Visibility.Collapsed;
+            TB("LastScanText").Visibility = homeScanState == 2 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         void DrawOverview()

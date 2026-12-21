@@ -24,32 +24,20 @@ namespace Kemas
         static string Glyph(string hex) { return ((char)Convert.ToInt32(hex, 16)).ToString(); }
 
         // ================================================================ cleaner rows
+        static bool OptionalClean(CleanTarget t)
+        {
+            return Cleaner.IsDeep(t) || t.Key == "recycle" || t.Key == "prefetch" || t.Key == "winupdate";
+        }
         void BuildCleanerRows()
         {
             targets = Cleaner.CreateTargets();
             var list = E<StackPanel>("CleanList");
             list.Children.Clear();
+            var optional = E<StackPanel>("CleanAdvancedList");
+            optional.Children.Clear();
             var sel = S.CleanSelection;
-            bool deepHeader = false;
             foreach (var t in targets)
             {
-                if (!deepHeader && Cleaner.IsDeep(t))
-                {
-                    deepHeader = true;
-                    var head = new StackPanel { Margin = new Thickness(4, 14, 0, 12) };
-                    var hl = new StackPanel { Orientation = Orientation.Horizontal };
-                    hl.Children.Add(new TextBlock { Text = Glyph("E945"), FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 15, Foreground = Hex("#9C8BFF"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) });
-                    var ht = new TextBlock { FontSize = 15, FontWeight = FontWeights.SemiBold };
-                    ht.SetResourceReference(TextBlock.TextProperty, "L_deep_head");
-                    ht.SetResourceReference(TextBlock.ForegroundProperty, "TextBrush");
-                    hl.Children.Add(ht);
-                    head.Children.Add(hl);
-                    var hd = new TextBlock { FontSize = 14, Margin = new Thickness(0, 4, 0, 0), TextWrapping = TextWrapping.Wrap };
-                    hd.SetResourceReference(TextBlock.TextProperty, "L_deep_head_d");
-                    hd.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
-                    head.Children.Add(hd);
-                    list.Children.Add(head);
-                }
                 var row = new Border { Padding = new Thickness(0, 11, 0, 11), BorderThickness = new Thickness(0, 0, 0, 1) };
                 row.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
                 var g = new Grid();
@@ -94,8 +82,9 @@ namespace Kemas
                 cb.Tag = row;
                 targetChecks[t.Key] = cb;
                 targetSizes[t.Key] = size;
-                list.Children.Add(row);
+                (OptionalClean(t) ? optional : list).Children.Add(row);
             }
+            E<Expander>("CleanAdvanced").IsExpanded = targets.Any(t => OptionalClean(t) && targetChecks[t.Key].IsChecked == true);
         }
 
         void SetTargetSize(CleanTarget t)
@@ -114,7 +103,7 @@ namespace Kemas
             foreach (var t in targets) if (targetChecks[t.Key].IsChecked == true) { sum += t.Size; n++; }
             TB("SelTotal").Text = string.Format(L.T("selected_total"), Fmt.Size(sum));
             TB("SelCount").Text = string.Format(L.T("selected_count"), n, targets.Count);
-            bool allStd = targets.Where(t => !Cleaner.IsDeep(t)).All(t => targetChecks[t.Key].IsChecked == true);
+            bool allStd = targets.Where(t => !OptionalClean(t) && targetChecks[t.Key].IsEnabled).All(t => targetChecks[t.Key].IsChecked == true);
             BT("BtnSelAll").Content = allStd ? L.T("select_none") : L.T("select_all");
         }
 
@@ -131,6 +120,7 @@ namespace Kemas
             scanned = true; junkTotal = targets.Sum(t => t.Size); lastScanAt = at;
             TB("JunkText").Text = Fmt.Size(junkTotal);
             TB("JunkSub").Text = string.Format(Tx("From the scan at {0}", "Daripada imbasan pada {0}"), at.ToString("HH:mm"));
+            homeScanState = 2; RefreshHomeScan();
             UpdateSelectedTotal(); UpdateHealth();
             return true;
         }
@@ -139,6 +129,7 @@ namespace Kemas
         void StartScan(bool show = false)
         {
             if (busy) { Toast(L.T("please_wait"), "E916"); return; }
+            homeScanState = 1; RefreshHomeScan();
             TB("JunkText").Text = "...";
             TB("JunkSub").Text = L.T("scanning");
             foreach (var t in targets) targetSizes[t.Key].Text = L.T("scanning_short");
@@ -193,6 +184,8 @@ namespace Kemas
                 TB("JunkText").Text = Fmt.Size(junkTotal);
                 TB("JunkSub").Text = string.Format(L.T("across"), targets.Count);
                 lastScanAt = DateTime.Now;
+                homeScanState = !cancelFlag && err == null && measured.Count == targets.Count ? 2 : 3;
+                RefreshHomeScan();
                 if (show) { EngStage("analyze"); OvStep(Tx("Evaluating cleanup opportunities...", "Menilai peluang pembersihan...")); }
                 RecordHealthDay();
                 UpdateSelectedTotal();
@@ -231,7 +224,7 @@ namespace Kemas
             var sel = targets.Where(t => targetChecks[t.Key].IsChecked == true).ToList();
             bool trim = smart && S.TrimRamOnSmart;
             if (sel.Count == 0 && !trim) { Toast(L.T("nothing_ticked"), "E7BA"); return; }
-            if (!S.ConfirmClean) { StartClean(sel, trim); return; }
+            if (!S.ConfirmClean && !sel.Any(OptionalClean)) { StartClean(sel, trim); return; }
             string names = string.Join(", ", sel.Select(t => L.T("t_" + t.Key)));
             string msg = string.Format(L.T("confirm_clean_d"), names);
             if (trim) msg += " " + L.T("confirm_trim");
@@ -247,15 +240,10 @@ namespace Kemas
         public void RequestDeepClean()
         {
             if (busy) { Toast(L.T("please_wait"), "E916"); return; }
-            // everything except the Windows Update download cache (it can break an update that is installing)
-            foreach (var t in targets) targetChecks[t.Key].IsChecked = t.Key != "winupdate" && !Cleaner.StoreLocked(t.Key);
-            var sel = targets.Where(t => targetChecks[t.Key].IsChecked == true).ToList();
-            string msg = L.T("deep_confirm_d");
-            if (System.IO.Directory.Exists(Cleaner.WinOld)) msg += "\n\n" + L.T("deep_confirm_winold");
-            if (Cleaner.BrowserRunning()) msg += "\n\n" + L.T("confirm_browser");
-            msg += "\n\n" + L.T("known_wall");
-            msg += "\n\n" + L.T("confirm_safe");
-            Ask(L.T("deep_confirm"), msg, L.T("deep_go"), "E945", false, () => StartClean(sel, S.TrimRamOnSmart));
+            Go("NavClean");
+            var advanced = E<Expander>("CleanAdvanced");
+            advanced.IsExpanded = true;
+            advanced.BringIntoView();
         }
 
         // ================================================================ what's new

@@ -108,19 +108,18 @@ namespace Kemas
             var home = take("NavDash");
             stack.Children.Clear();
             sectionLabels.Clear();
-            var open = new HashSet<string>((S.NavOpen ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-            var firstOpen = cats.FirstOrDefault(c => open.Contains(c.Id));
             stack.Children.Add(SectionLabel("MAIN", "UTAMA", true));
             stack.Children.Add(home);
-            stack.Children.Add(take("NavAllTools"));
-            foreach (var group in new[] { new[] { "DAILY CARE", "PENJAGAAN HARIAN", "cl", "fi", "st", "rc" }, new[] { "SYSTEM TOOLS", "ALAT SISTEM", "ov", "pf", "pr", "ut" } })
+            foreach (var group in new[] { new[] { "EVERYDAY", "HARIAN", "cl", "fi", "st", "rc" }, new[] { "", "", "ov", "pf", "pr", "ut" } })
             {
-                stack.Children.Add(SectionLabel(group[0], group[1], false));
+                bool showPrimary = group[0].Length > 0;
+                if (showPrimary) stack.Children.Add(SectionLabel(group[0], group[1], false));
                 foreach (var id in group.Skip(2))
                 {
                     var cat = cats.First(x => x.Id == id);
                     var header = MakeHeader(cat);
                     header.Margin = new Thickness(0, 2, 0, 2);
+                    header.Visibility = showPrimary ? Visibility.Visible : Visibility.Collapsed;
                     stack.Children.Add(header);
                     // Keep the landing radios in the same logical group without duplicating their headers.
                     var landing = take(cat.Landing);
@@ -129,10 +128,12 @@ namespace Kemas
                     cat.Body = new StackPanel { Margin = new Thickness(0, 2, 0, 7) };
                     foreach (var n in cat.Items) { var r = take(n); r.Style = (Style)W.FindResource("NavSub"); cat.Body.Children.Add(r); }
                     stack.Children.Add(cat.Body);
-                    cat.Body.Visibility = cat == firstOpen ? Visibility.Visible : Visibility.Collapsed;
+                    cat.Body.Visibility = Visibility.Collapsed;
                     cat.Rot.Angle = cat.Body.Visibility == Visibility.Visible ? 90 : 0;
                 }
             }
+            stack.Children.Add(SectionLabel("MORE", "LAGI", false));
+            stack.Children.Add(take("NavAllTools"));
             // Settings and About sit at the bottom under their own label
             var bottom = (Panel)E<RadioButton>("NavSettings").Parent;
             if (!bottom.Children.OfType<FrameworkElement>().Any(x => x.Tag as string == "pref"))
@@ -193,7 +194,7 @@ namespace Kemas
             cat.Chevron = new TextBlock { Text = Glyph("E76C"), FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"), FontSize = 11, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center, Width = 30, Height = 30, Padding = new Thickness(0, 9.5, 0, 0), TextAlignment = TextAlignment.Center, Background = Brushes.Transparent, Cursor = Cursors.Hand, RenderTransformOrigin = new Point(0.5, 0.5), RenderTransform = cat.Rot, ToolTip = Tx("Show or hide pages", "Tunjuk atau sembunyi halaman") };
             Grid.SetColumn(cat.Label, 1); Grid.SetColumn(cat.Chevron, 2);
             g.Children.Add(tile); g.Children.Add(cat.Label);
-            if (cat.Items.Length > 0) g.Children.Add(cat.Chevron);
+            // The directory, not a second sidebar menu, exposes sub-tools.
             root.Children.Add(g);
             cat.Header = new Border { Child = root, Margin = new Thickness(0, 1, 0, 1), Cursor = Cursors.Hand, Focusable = true, FocusVisualStyle = null };
             System.Windows.Automation.AutomationProperties.SetName(cat.Header, cat.En);
@@ -222,27 +223,9 @@ namespace Kemas
         bool HeaderActive(Cat c) { return c.Landing != null && !c.Items.Contains(c.Landing) && currentPage == "Page" + c.Landing.Substring(3); }
         void HeaderClick(Cat c)
         {
-            if (compact) { Go(c.Landing ?? c.Items[0]); return; }
-            if (c.Landing != null) { Go(c.Landing); Toggle(c, true); }
-            else Toggle(c, c.Body.Visibility != Visibility.Visible);
+            Go(c.Id == "cl" ? "NavClean" : c.Landing);
         }
-        void Toggle(Cat c, bool show)
-        {
-            if (c.Items.Length == 0) return;
-            // Only one section is expanded, keeping the primary categories easy to scan.
-            if (show && !compact)
-                foreach (var o in cats) if (o != c && o.Body.Visibility == Visibility.Visible) { o.Body.Visibility = Visibility.Collapsed; o.Rot.BeginAnimation(RotateTransform.AngleProperty, null); o.Rot.Angle = 0; }
-            c.Body.Visibility = show && !compact ? Visibility.Visible : Visibility.Collapsed;
-            double to = c.Body.Visibility == Visibility.Visible ? 90 : 0;
-            if (S.ReducedMotion) c.Rot.Angle = to; else c.Rot.BeginAnimation(RotateTransform.AngleProperty, Anim(c.Rot.Angle, to, 160));
-            System.Windows.Automation.AutomationProperties.SetItemStatus(c.Header, to > 0 ? "expanded" : "collapsed");
-            if (!compact)
-            {
-                S.NavOpen = string.Join(",", cats.Where(x => x.Body.Visibility == Visibility.Visible).Select(x => x.Id));
-                QueueSave();
-                if (show && !S.ReducedMotion) c.Body.BeginAnimation(UIElement.OpacityProperty, Anim(0, 1, 160));
-            }
-        }
+        void Toggle(Cat c, bool show) { c.Body.Visibility = Visibility.Collapsed; }
         void RefreshSidebarTexts()
         {
             if (cats == null) return;
@@ -277,7 +260,7 @@ namespace Kemas
             {
                 bool act = HeaderActive(c), inside = c == mine;
                 // overview page open (or a page inside, in the icon-only sidebar) = the same selected look as an item
-                bool sel = act || (compact && inside);
+                bool sel = act || inside;
                 double to = sel ? 1 : 0;
                 if (S.ReducedMotion || Math.Abs(c.Sel.Opacity - to) < 0.01) { c.Sel.BeginAnimation(UIElement.OpacityProperty, null); c.Bar.BeginAnimation(UIElement.OpacityProperty, null); c.Sel.Opacity = to; c.Bar.Opacity = to; }
                 else { c.Sel.BeginAnimation(UIElement.OpacityProperty, Anim(c.Sel.Opacity, to, 200)); c.Bar.BeginAnimation(UIElement.OpacityProperty, Anim(c.Bar.Opacity, to, 200)); }
@@ -304,7 +287,6 @@ namespace Kemas
         void OnPageShown()
         {
             var c = CatOf("Nav" + currentPage.Substring(4));
-            if (c != null && !compact && c.Body.Visibility != Visibility.Visible) Toggle(c, true);
             PaintHeaders();
             UpdateCrumb();
         }
@@ -342,8 +324,7 @@ namespace Kemas
             }
             if (!on)
             {
-                var open = new HashSet<string>((S.NavOpen ?? "").Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries));
-                foreach (var c in cats) c.Body.Visibility = open.Contains(c.Id) ? Visibility.Visible : Visibility.Collapsed;
+                foreach (var c in cats) c.Body.Visibility = Visibility.Collapsed;
                 OnPageShown();
             }
             RefreshSidebarTexts();
