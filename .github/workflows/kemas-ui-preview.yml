@@ -1,7 +1,7 @@
 name: KEMAS Windows UI preview
 on:
   push:
-    branches: [design/kemas-ui-refresh, main]
+    branches: [design/kemas-ui-refresh, main, release/kemas-4.1.1-signing]
 permissions:
   contents: read
 jobs:
@@ -161,4 +161,44 @@ jobs:
         with:
           name: KEMAS-Windows-UI-preview
           path: output/*.png
+          if-no-files-found: error
+
+      - name: Build unsigned Desktop release candidate
+        if: github.ref == 'refs/heads/release/kemas-4.1.1-signing'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory release-output | Out-Null
+          $fx = "${env:ProgramFiles(x86)}\Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          $csc = Join-Path $vs 'MSBuild\Current\Bin\Roslyn\csc.exe'
+          $refs = 'mscorlib','System','System.Core','System.Xaml','System.Xml','System.Runtime.Serialization','System.Windows.Forms','System.Drawing','System.Management','WindowsBase','PresentationCore','PresentationFramework' | ForEach-Object { "/r:$fx\$_.dll" }
+          $src = @(Get-ChildItem src\*.cs | ForEach-Object FullName)
+          $res = '/resource:src\Main.xaml,Main.xaml','/resource:src\Scene.xaml,Scene.xaml','/resource:res\kemas.ico,kemas.ico'
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /platform:anycpu /optimize+ /win32icon:res\kemas.ico /out:release-output\KEMAS.exe @refs @res @src
+          if ($LASTEXITCODE) { throw 'Desktop build failed' }
+          $binary = (Resolve-Path 'release-output\KEMAS.exe').Path
+          $appVersion = [Reflection.AssemblyName]::GetAssemblyName($binary).Version
+          if ($appVersion.ToString() -ne '4.1.1.0') { throw 'Unexpected app version' }
+          $exeHash = (Get-FileHash -LiteralPath $binary -Algorithm SHA256).Hash.ToLowerInvariant()
+          $exeHash | Set-Content -Encoding ASCII release-output\KEMAS.exe.sha256
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /platform:anycpu /optimize+ /win32icon:res\kemas.ico /out:release-output\KEMAS-Setup.exe @refs /resource:installer\logo.png,logo.png /resource:release-output\KEMAS.exe,KEMAS.exe /resource:release-output\KEMAS.exe.sha256,KEMAS.exe.sha256 installer\Setup.cs
+          if ($LASTEXITCODE) { throw 'Desktop installer build failed' }
+          $setup = (Resolve-Path 'release-output\KEMAS-Setup.exe').Path
+          $setupAssembly = [Reflection.Assembly]::ReflectionOnlyLoadFrom($setup)
+          if ($setupAssembly.GetName().Version -ne $appVersion) { throw 'Unexpected installer version' }
+          $embedded = $setupAssembly.GetManifestResourceStream('KEMAS.exe')
+          if ($null -eq $embedded) { throw 'Missing embedded app' }
+          try {
+            $sha = [Security.Cryptography.SHA256]::Create()
+            try { $embeddedHash = [BitConverter]::ToString($sha.ComputeHash($embedded)).Replace('-','').ToLowerInvariant() }
+            finally { $sha.Dispose() }
+          } finally { $embedded.Dispose() }
+          if ($embeddedHash -ne $exeHash) { throw 'Installer contains a different app' }
+          (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant() | Set-Content -Encoding ASCII release-output\KEMAS-Setup.exe.sha256
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/release/kemas-4.1.1-signing'
+        with:
+          name: KEMAS-Desktop-4.1.1-unsigned-do-not-publish
+          path: release-output/*
           if-no-files-found: error
