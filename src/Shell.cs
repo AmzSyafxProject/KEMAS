@@ -341,7 +341,7 @@ namespace Kemas
                 case "ok": txt = Tx("Up to date", "Terkini"); hex = "#22B573"; break;
                 case "offline": txt = Tx("Couldn't check", "Tidak dapat semak"); hex = "#F3A83B"; break;
                 case "new": txt = string.Format(Tx("v{0} available", "v{0} tersedia"), ver); hex = "#3478F6"; break;
-                case "store": txt = Tx("Updates via Microsoft Store", "Kemas kini melalui Microsoft Store"); break;
+                case "store": txt = Tx("Updates via Store", "Kemas kini melalui Store"); break;
                 default: txt = Tx("Not checked yet", "Belum disemak"); break;
             }
             dot.Fill = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));

@@ -109,6 +109,26 @@ jobs:
                       }
                       var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
                       bitmap.Render(root);
+                      if (store && name == "Clean") {
+                        typeof(MainWin).GetMethod("ShowStoreAdminInfo", flags).Invoke(main, null);
+                        var dialog = (System.Windows.Controls.Grid)w.FindName("DialogLayer");
+                        if (dialog.Visibility != Visibility.Visible) throw new InvalidOperationException("Store guidance did not open.");
+                        var primary = (System.Windows.Controls.Button)w.FindName("BtnDialogYes");
+                        if (!object.Equals(primary.Content, L.T("store_lock_github"))) throw new InvalidOperationException("Store guidance must point to the installer.");
+                        dialog.BeginAnimation(UIElement.OpacityProperty, null);
+                        dialog.Opacity = 1;
+                        var card = (System.Windows.FrameworkElement)w.FindName("DialogCard");
+                        var scale = card.RenderTransform as ScaleTransform;
+                        if (scale != null) { scale.BeginAnimation(ScaleTransform.ScaleXProperty, null); scale.BeginAnimation(ScaleTransform.ScaleYProperty, null); scale.ScaleX = 1; scale.ScaleY = 1; }
+                        root.UpdateLayout();
+                        var dialogShot = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+                        dialogShot.Render(root);
+                        var dialogPng = new PngBitmapEncoder();
+                        dialogPng.Frames.Add(BitmapFrame.Create(dialogShot));
+                        using (var stream = File.Create(Path.Combine("output", "KEMAS-Store-Options-" + mode + ".png"))) dialogPng.Save(stream);
+                        dialog.Visibility = Visibility.Collapsed;
+                        Console.WriteLine("PASS Store guidance dialog offers the official installer; no elevation attempted");
+                      }
                       var png = new PngBitmapEncoder();
                       png.Frames.Add(BitmapFrame.Create(bitmap));
                       using (var stream = File.Create(Path.Combine("output", (store ? "KEMAS-Store-" : "KEMAS-") + name + "-" + mode + ".png"))) png.Save(stream);

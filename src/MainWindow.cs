@@ -665,7 +665,7 @@ namespace Kemas
                 var row = (FrameworkElement)targetChecks[t.Key].Tag;
                 ((TextBlock)row.FindName("desc")).Text = L.T("t_" + t.Key + "_d");
                 var tag = (TextBlock)row.FindName("tagtext");
-                tag.Text = L.T("tag_" + t.Tag);
+                tag.Text = Cleaner.StoreLocked(t.Key) ? "" : L.T("tag_" + t.Tag);
                 if (!busy) SetTargetSize(t);
             }
             Headers(E<DataGrid>("OrgGrid"), "col_file", "col_from", "col_to", "col_size");
