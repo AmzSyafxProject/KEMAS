@@ -36,6 +36,7 @@ namespace Kemas
             map = new Dictionary<string, string[]>();
             // ---- general
             A("home_heading", "Keep your PC tidy", "Jaga PC anda");
+            A("home_estimate_unavailable", "No estimate yet", "Belum ada anggaran");
             A("home_scan_start", "READY TO SCAN", "SEDIA UNTUK IMBAS");
             A("home_scan_progress", "SCAN IN PROGRESS", "IMBASAN SEDANG BERJALAN");
             A("home_scan_done", "LAST COMPLETE SCAN", "IMBASAN LENGKAP TERAKHIR");

@@ -859,10 +859,10 @@
                       <TextBlock Text="{DynamicResource L_storage_ov}" FontSize="17" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" Margin="12,0,0,0" VerticalAlignment="Center"/>
                     </StackPanel>
                   </DockPanel>
-                  <Grid Margin="0,18,0,0">
-                    <TextBlock x:Name="OvDrive" Text="{DynamicResource L_home_disk_wait}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextBrush}"/>
-                    <TextBlock x:Name="OvUsed" FontSize="14" Foreground="{DynamicResource MutedBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                  </Grid>
+                  <StackPanel Margin="0,12,0,0">
+                    <TextBlock x:Name="OvDrive" Text="{DynamicResource L_home_disk_wait}" FontSize="20" FontWeight="Bold" Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap"/>
+                    <TextBlock x:Name="OvUsed" FontSize="14" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                  </StackPanel>
                   <Border CornerRadius="6" Height="12" Margin="0,12,0,14" ClipToBounds="True" Background="{DynamicResource TrackBrush}">
                     <Grid x:Name="StoBar"/>
                   </Border>

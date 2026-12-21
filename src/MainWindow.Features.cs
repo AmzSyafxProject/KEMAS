@@ -101,7 +101,7 @@ namespace Kemas
             if (targets == null) return;
             long sum = 0; int n = 0;
             foreach (var t in targets) if (targetChecks[t.Key].IsChecked == true) { sum += t.Size; n++; }
-            TB("SelTotal").Text = string.Format(L.T("selected_total"), Fmt.Size(sum));
+            TB("SelTotal").Text = homeScanState == 2 ? string.Format(L.T("selected_total"), Fmt.Size(sum)) : L.T("home_estimate_unavailable");
             TB("SelCount").Text = string.Format(L.T("selected_count"), n, targets.Count);
             bool allStd = targets.Where(t => !OptionalClean(t) && targetChecks[t.Key].IsEnabled).All(t => targetChecks[t.Key].IsChecked == true);
             BT("BtnSelAll").Content = allStd ? L.T("select_none") : L.T("select_all");
