@@ -24,6 +24,9 @@ jobs:
           $res = '/resource:src\Main.xaml,Main.xaml','/resource:src\Scene.xaml,Scene.xaml','/resource:res\kemas.ico,kemas.ico'
           & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /out:output\KEMAS-Preview.exe @refs @res @src
           if ($LASTEXITCODE) { throw 'Windows build failed' }
+          (Get-FileHash -Algorithm SHA256 'output\KEMAS-Preview.exe').Hash | Set-Content -Encoding ASCII output\KEMAS-Preview.exe.sha256
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /out:output\KEMAS-Setup-preview.exe @refs /resource:installer\logo.png,logo.png /resource:output\KEMAS-Preview.exe,KEMAS.exe /resource:output\KEMAS-Preview.exe.sha256,KEMAS.exe.sha256 installer\Setup.cs
+          if ($LASTEXITCODE) { throw 'Installer build failed' }
           & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:exe /main:T /out:EngineTests.exe @refs @res @src tests\EngineTest.cs
           if ($LASTEXITCODE) { throw 'Engine tests failed to build' }
           & .\EngineTests.exe

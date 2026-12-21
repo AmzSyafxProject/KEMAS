@@ -530,7 +530,7 @@ namespace Kemas
         static bool IsAdmin()
         {
             try { using (var id = System.Security.Principal.WindowsIdentity.GetCurrent()) return new System.Security.Principal.WindowsPrincipal(id).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator); }
-            catch { return true; }
+            catch { return false; }
         }
 
         public CleanResult Clean(CleanTarget t)

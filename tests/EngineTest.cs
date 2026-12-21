@@ -70,6 +70,20 @@ class T {
     { var d=CleanTargetsDefaults(); Check(!d.Contains("prefetch") && !d.Contains("recycle") && d.Contains("usertemp"), "prefetch+recycle off by default"); Check(!new Settings().TrimRamOnSmart, "RAM trim off by default"); }
     Check(Memory.IsShell("explorer") && Memory.IsShell("Explorer.exe") && Memory.IsShell("dwm") && !Memory.IsShell("notepad") && Memory.Kill("explorer")==0, "explorer is never trimmed or ended");
     Check(!c.ClearFolder("/",false) && !c.ClearFolder(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),false), "refuses to clear protected roots");
+    var lockedRoot=Path.Combine(root,"locked"); Directory.CreateDirectory(lockedRoot);
+    var lockedFile=Path.Combine(lockedRoot,"inuse.tmp"); File.WriteAllText(lockedFile,"hold");
+    using (var held=new FileStream(lockedFile,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
+      var guarded=new Cleaner { RemoveLockedAtRestart=false };
+      var lockedResult=guarded.Clean(new CleanTarget { Key="fixture", Folders=()=>new[]{lockedRoot} });
+      Check(lockedResult.State==ItemState.Partial && lockedResult.Locked==1 && File.Exists(lockedFile), "locked cleanup stays partial and retains the file");
+    }
+    var keep=Path.Combine(root,"keep"); var link=Path.Combine(root,"test-junction"); Directory.CreateDirectory(keep);
+    var keepFile=Path.Combine(keep,"keep.txt"); File.WriteAllText(keepFile,"leave me");
+    using (var jp=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c mklink /J \"" + link + "\" \"" + keep + "\"") { UseShellExecute=false, CreateNoWindow=true })) {
+      jp.WaitForExit();
+      Check(jp.ExitCode==0 && !c.ClearFolder(link,false) && File.Exists(keepFile), "redirected root is not traversed or cleaned");
+    }
+    if (Directory.Exists(link)) Directory.Delete(link);
     // --- update tags
     Check(Updater.ParseTag("v3.1.0")==new Version(3,1,0) && Updater.ParseTag("3.2")==new Version(3,2) && Updater.ParseTag("v4")==new Version(4,0) && Updater.ParseTag("abc")==null, "release tag parsing");
     Check(Updater.ParseTag("v4.1.1")>AppInfo.ParsedVersion && !(Updater.ParseTag("v4.1.0")>AppInfo.ParsedVersion) && !(Updater.ParseTag("v3.2.0")>AppInfo.ParsedVersion), "version compare");

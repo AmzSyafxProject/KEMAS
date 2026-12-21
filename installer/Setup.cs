@@ -62,14 +62,19 @@ namespace KemasSetup
 
             p(18, "Closing KEMAS if it is running");
             foreach (var pr in Process.GetProcessesByName("KEMAS"))
+            using (pr)
             {
-                try { if (pr.Id != Process.GetCurrentProcess().Id) { pr.CloseMainWindow(); if (!pr.WaitForExit(2500)) pr.Kill(); } } catch { }
+                string path;
+                try { path = pr.MainModule.FileName; } catch { continue; }
+                if (pr.Id == Process.GetCurrentProcess().Id || !string.Equals(path, Exe, StringComparison.OrdinalIgnoreCase)) continue;
+                try { pr.CloseMainWindow(); } catch { }
+                if (!pr.WaitForExit(2500)) throw new InvalidOperationException("Quit KEMAS from its notification-area icon, then run setup again. Your current installation hasn't been changed.");
             }
             Thread.Sleep(300);
 
             p(35, "Copying files");
             Directory.CreateDirectory(Dir);
-            string tmp = Exe + ".new";
+            string tmp = Exe + "." + Guid.NewGuid().ToString("N") + ".new";
             File.WriteAllBytes(tmp, exe);
             // the old exe can stay locked for a moment after it closes (antivirus scan, slow disk), so retry before giving up
             Exception last = null;
@@ -77,12 +82,17 @@ namespace KemasSetup
             {
                 try
                 {
-                    if (File.Exists(Exe)) { try { File.Delete(Exe); } catch { var old = Exe + ".old"; if (File.Exists(old)) File.Delete(old); File.Move(Exe, old); } }
-                    File.Move(tmp, Exe); last = null; break;
+                    if (File.Exists(Exe)) File.Replace(tmp, Exe, Exe + ".setup-backup");
+                    else File.Move(tmp, Exe);
+                    last = null; break;
                 }
                 catch (Exception ex) { last = ex; Thread.Sleep(500 + i * 300); }
             }
-            if (last != null) throw new InvalidOperationException("KEMAS could not be replaced because it is still in use or blocked by your security software. Close KEMAS, wait a moment and run the setup again.");
+            if (last != null)
+            {
+                try { File.Delete(tmp); } catch { }
+                throw new InvalidOperationException("KEMAS could not be replaced. Quit KEMAS and run setup again.", last);
+            }
 
             p(60, "Creating shortcuts");
             Shortcut(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "KEMAS.lnk"), Exe);
@@ -93,7 +103,7 @@ namespace KemasSetup
             using (var k = Registry.LocalMachine.CreateSubKey(UninstallKey))
             {
                 k.SetValue("DisplayName", "KEMAS");
-                k.SetValue("DisplayVersion", "3.4.4");
+                k.SetValue("DisplayVersion", FileVersionInfo.GetVersionInfo(Exe).ProductVersion ?? "4.1.0");
                 k.SetValue("Publisher", "Amzar Syafiq");
                 k.SetValue("DisplayIcon", Exe + ",0");
                 k.SetValue("InstallLocation", Dir);
