@@ -38,7 +38,7 @@ jobs:
                 var app = new Application();
                 try {
                   foreach (var mode in new[] { "light", "dark" }) {
-                    Settings.Current = new Settings();
+                    Settings.Current = Settings.Load();
                     Settings.Current.Theme = mode;
                     Settings.Current.ReducedMotion = true;
                     Settings.Current.ScanOnStart = false;
@@ -55,7 +55,12 @@ jobs:
                     root.UpdateLayout();
                     w.Dispatcher.Invoke(DispatcherPriority.Background, new Action(() => { }));
                     var bitmap = new RenderTargetBitmap(1200, 760, 96, 96, PixelFormats.Pbgra32);
-                    bitmap.Render(root);
+                    var surface = new DrawingVisual();
+                    using (var dc = surface.RenderOpen()) {
+                      dc.DrawRectangle(w.Background, null, new Rect(0, 0, 1200, 760));
+                      dc.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, 1200, 760));
+                    }
+                    bitmap.Render(surface);
                     var png = new PngBitmapEncoder();
                     png.Frames.Add(BitmapFrame.Create(bitmap));
                     using (var stream = File.Create(Path.Combine("output", "KEMAS-" + mode + ".png"))) png.Save(stream);
