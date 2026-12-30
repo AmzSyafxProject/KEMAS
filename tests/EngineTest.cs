@@ -87,7 +87,10 @@ class T {
     var safeChild=Path.Combine(keep,"nested"); Directory.CreateDirectory(safeChild);
     var protectedChild=Path.Combine(safeChild,"protected.txt"); File.WriteAllText(protectedChild,"do not remove");
     var redirectedChild=Path.Combine(link,"nested");
-    Check(c.TreeSize(redirectedChild)==0 && !c.ClearFolder(redirectedChild,false) && File.Exists(protectedChild), "redirected ancestor prevents measurement and deletion");
+    var redirectedSize=c.TreeSize(redirectedChild);
+    var redirectedClean=c.ClearFolder(redirectedChild,false);
+    Check(redirectedSize==0, "redirected ancestor is not scanned");
+    Check(!redirectedClean && File.Exists(protectedChild), "redirected ancestor is not cleaned");
     if (Directory.Exists(link)) Directory.Delete(link);
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
