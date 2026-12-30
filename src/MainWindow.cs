@@ -110,7 +110,7 @@ namespace Kemas
             WireEvents();
             LoadSettingsIntoUi();
             RefreshTexts();
-            SetRing(0.5);
+            ResetHealthRing();
             E<Canvas>("Aurora").Visibility = Visibility.Collapsed;   // 4.0: flat background, no animated glow (saves GPU every frame)
 
             W.SourceInitialized += (s, e) => Win11Corners();
@@ -963,6 +963,9 @@ namespace Kemas
         int homeScanState; // 0 not scanned, 1 scanning, 2 completed, 3 incomplete
         void RefreshHomeScan()
         {
+            TB("HomeHealthLabel").Text = Tx("PC health estimate", "Anggaran kesihatan PC");
+            TB("HomeHealthHint").Text = homeScanState == 2 ? Tx("out of 100", "daripada 100") : Tx("Scan first", "Imbas dahulu");
+            if (homeScanState != 2) ResetHealthRing();
             TB("HomeScanTag").Text = L.T(homeScanState == 2 ? "home_scan_done" : homeScanState == 1 ? "home_scan_progress" : homeScanState == 3 ? "home_scan_partial" : "home_scan_start");
             TB("HomeScanTitle").Text = homeScanState == 2
                 ? junkTotal > 0 ? string.Format(L.T("home_scan_amount"), Fmt.Size(junkTotal)) : L.T("home_scan_zero")
@@ -1021,8 +1024,19 @@ namespace Kemas
         }
 
         bool ringHooked;
+        void ResetHealthRing()
+        {
+            CompositionTarget.Rendering -= RingFrame;
+            ringHooked = false;
+            lastFrame = DateTime.MinValue;
+            ringCur = ringTarget = 0;
+            E<System.Windows.Shapes.Path>("RingArc").Data = null;
+            TB("ScoreText").Text = "—";
+        }
+
         void AnimateRing(double target)
         {
+            if (homeScanState != 2) { ResetHealthRing(); return; }
             ringTarget = target;
             if (S.ReducedMotion) { ringCur = target; SetRing(target); TB("ScoreText").Text = ((int)target).ToString(); return; }
             if (!ringHooked) { ringHooked = true; CompositionTarget.Rendering += RingFrame; }
