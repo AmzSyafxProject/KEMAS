@@ -92,7 +92,7 @@ jobs:
                           if (object.ReferenceEquals(node, dashboard)) { reachesDashboard = true; break; }
                         }
                         if (!reachesDashboard) throw new InvalidOperationException("Dashboard score is not part of Home.");
-                        if (score == null || score.Text != "—") throw new InvalidOperationException("Unscanned dashboard must not display a numeric health estimate.");
+                        if (score == null || score.Text != "\u2014") throw new InvalidOperationException("Unscanned dashboard score codepoint: " + (score == null || score.Text.Length == 0 ? "missing" : ((int)score.Text[0]).ToString()) + "; scan state " + typeof(MainWin).GetField("homeScanState", flags).GetValue(main));
                         var arc = (System.Windows.Shapes.Path)w.FindName("RingArc");
                         if (arc == null || arc.Data != null) throw new InvalidOperationException("Unscanned dashboard must not show a filled health ring.");
                         Console.WriteLine("PASS Home shows an accessible health score placeholder without inventing a percentage.");
