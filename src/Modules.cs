@@ -67,11 +67,46 @@ namespace Kemas
             var op = new SHFILEOPSTRUCT { wFunc = 3, pFrom = string.Join("\0", list) + "\0\0", fFlags = 0x40 | 0x10 | 0x4 | 0x400 };
             try { return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted; } catch { return false; }
         }
-        // Duplicate action seam: the shell recycle operation is the external boundary.
-        // This extraction preserves existing behavior for the regression RED run.
+        // Do not open files through redirected ancestors, including the leaf.
+        static bool PlainDuplicatePath(string path)
+        {
+            var attrs = File.GetAttributes(path);
+            if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.System)) != 0) return false;
+            for (var dir = new FileInfo(path).Directory; dir != null; dir = dir.Parent)
+                if ((dir.Attributes & FileAttributes.ReparsePoint) != 0 || !dir.Exists) return false;
+            return true;
+        }
+        // Duplicate action: compare actual bytes, not only the scan-time size or hash.
+        // Keep the retained file open without write/delete sharing while recycling the candidate.
         public static bool RecycleDuplicate(ModRow row, Func<IEnumerable<string>, bool> recycle)
         {
-            return row.CanSelect && recycle(new[] { (string)row.Tag });
+            if (row == null || !row.CanSelect || !row.Sel || recycle == null || row.Num <= 0) return false;
+            try
+            {
+                var selectedPath = row.Tag as string;
+                var retainedPath = row.DuplicateRetainedPath;
+                if (string.IsNullOrWhiteSpace(selectedPath) || string.IsNullOrWhiteSpace(retainedPath) ||
+                    !Path.IsPathRooted(selectedPath) || !Path.IsPathRooted(retainedPath)) return false;
+                selectedPath = Path.GetFullPath(selectedPath);
+                retainedPath = Path.GetFullPath(retainedPath);
+                if (StringComparer.OrdinalIgnoreCase.Equals(selectedPath, retainedPath) ||
+                    !PlainDuplicatePath(selectedPath) || !PlainDuplicatePath(retainedPath)) return false;
+                using (var original = new FileStream(retainedPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                using (var candidate = new FileStream(selectedPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                {
+                    if (original.Length != row.Num || candidate.Length != row.Num) return false;
+                    var a = new byte[64 * 1024]; var b = new byte[a.Length];
+                    int count;
+                    while ((count = original.Read(a, 0, a.Length)) > 0)
+                    {
+                        if (candidate.Read(b, 0, count) != count) return false;
+                        for (int i = 0; i < count; i++) if (a[i] != b[i]) return false;
+                    }
+                    if (candidate.ReadByte() != -1 || !PlainDuplicatePath(selectedPath) || !PlainDuplicatePath(retainedPath)) return false;
+                    return recycle(new[] { selectedPath });
+                }
+            }
+            catch { return false; } // Missing, unreadable, locked or ambiguous paths must not reach the shell.
         }
         static readonly string[] SkipDirs = { "AppData", "OneDrive - ", "$Recycle.Bin" };
         /// Walks the user profile (not AppData), skipping links and unreadable folders.
@@ -663,10 +698,12 @@ namespace Kemas
                             foreach (var g in byHash.Values.Where(v => v.Count > 1))
                             {
                                 grp++; int i = 0;
-                                foreach (var f in g.OrderBy(x => x.LastWriteTime))
+                                var ordered = g.OrderBy(x => x.LastWriteTime).ThenBy(x => x.FullName, StringComparer.OrdinalIgnoreCase).ToList();
+                                var retainedPath = ordered[0].FullName;
+                                foreach (var f in ordered)
                                 {
                                     bool retained = i++ == 0;
-                                    rows.Add(new ModRow { C0 = f.Name, C1 = f.DirectoryName, C2 = Fmt.Size(kv.Key), C3 = "#" + grp, C4 = retained ? Tx("Original (oldest)", "Asal (tertua)") : Tx("Duplicate", "Pendua"), IsRetainedCopy = retained, Num = kv.Key, Tag = f.FullName });
+                                    rows.Add(new ModRow { C0 = f.Name, C1 = f.DirectoryName, C2 = Fmt.Size(kv.Key), C3 = "#" + grp, C4 = retained ? Tx("Original (oldest)", "Asal (tertua)") : Tx("Duplicate", "Pendua"), IsRetainedCopy = retained, DuplicateRetainedPath = retainedPath, Num = kv.Key, Tag = f.FullName });
                                 }
                             }
                             if (grp > 400) break;
