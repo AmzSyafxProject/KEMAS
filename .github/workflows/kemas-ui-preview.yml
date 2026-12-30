@@ -133,6 +133,12 @@ jobs:
                             cached.Sizes[0] = 1024; cached.Save();
                             if (!(bool)apply.Invoke(main, null)) throw new InvalidOperationException("Complete fresh scan cache rejected.");
                             if ((int)typeof(MainWin).GetField("homeScanState", flags).GetValue(main) != 2) throw new InvalidOperationException("Complete fresh scan cache did not set complete state.");
+                            var health = (TextBlock)w.FindName("ScoreText");
+                            int estimate;
+                            if (!int.TryParse(health.Text, out estimate) || estimate < 0 || estimate > 100 || ((System.Windows.Shapes.Path)w.FindName("RingArc")).Data == null)
+                              throw new InvalidOperationException("Completed scan did not display a bounded health estimate.");
+                            Console.WriteLine("PASS Completed snapshot displays a bounded estimate and ring.");
+
                             Console.WriteLine("PASS Scan cache rejects incomplete, future, duplicate and negative records; accepts a complete fresh snapshot.");
                           } finally {
                             if (oldCache == null) File.Delete(ScanCache.FilePath); else File.WriteAllBytes(ScanCache.FilePath, oldCache);
@@ -196,7 +202,7 @@ jobs:
                       }
                       var png = new PngBitmapEncoder();
                       png.Frames.Add(BitmapFrame.Create(bitmap));
-                      using (var stream = File.Create(Path.Combine("output", (store ? "KEMAS-Store-" : "KEMAS-") + name + "-" + mode + ".png"))) png.Save(stream);
+                      using (var stream = File.Create(Path.Combine("output", (store ? "KEMAS-Store-" : "KEMAS-") + name + "-" + width + "-" + mode + ".png"))) png.Save(stream);
                     }
                   }
                 } catch (Exception e) { Console.Error.WriteLine(e); Environment.Exit(1); }
