@@ -50,6 +50,25 @@ class T {
     // --- date folders
     var dplan=Organizer.Plan(new List<OrgFolder>{ new OrgFolder("D",dl,true,true) },rules,"x",1);
     Check(dplan.All(p=>p.Destination.EndsWith("2026-03")), "date format 2026-03");
+    // --- S01: retained originals cannot be selected, even by a bulk selection request.
+    // The current scan represents a retained row only by its Copy label. The new
+    // explicit IsRetainedCopy metadata is read via reflection during the RED run
+    // so the test compiles against the old model and exercises its real setter.
+    var retainedProperty=typeof(ModRow).GetProperty("IsRetainedCopy");
+    foreach (int copies in new[]{2,3}) {
+      var dupRoot=Path.Combine(root,"duplicate-"+copies); Directory.CreateDirectory(dupRoot);
+      var group=new List<ModRow>();
+      for (int i=0;i<copies;i++) {
+        var file=Path.Combine(dupRoot,"copy-"+i+".bin"); File.WriteAllText(file,"synthetic duplicate");
+        var row=new ModRow { C0=Path.GetFileName(file), C3="#1", C4=i==0?"Original (oldest)":"Duplicate", Tag=file, Num=new FileInfo(file).Length };
+        if (retainedProperty!=null) retainedProperty.SetValue(row,i==0,null);
+        group.Add(row);
+      }
+      group[0].Sel=true;
+      Check(!group[0].Sel, "S01 retained original rejects direct selection ("+copies+" copies)");
+      foreach (var row in group) row.Sel=true;
+      Check(!group[0].Sel && group.Skip(1).All(row=>row.Sel), "S01 bulk request selects only duplicate copies ("+copies+" copies)");
+    }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));
