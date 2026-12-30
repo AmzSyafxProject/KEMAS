@@ -1,0 +1,111 @@
+# KEMAS 5.0 Release Readiness Implementation Plan
+
+> Required workflow: use Superpowers systematic debugging, TDD, executing-plans and verification-before-completion. This is the sequential master plan and persistent checkpoint for automated runs. Each stage is split into small independently tested changes. Update the ledger only with actual verification evidence.
+
+**Goal:** deliver a safe, accessible, minimal Windows maintenance and file management application, with a verified release candidate; never publish without Amzar's explicit release approval.
+**Architecture:** evolve the existing C# 7.3/.NET Framework 4.8 WPF project on `development/5.0-integration`. Retain existing Store identity and Desktop signing/update security. Do not merge the stale 5.0 branch wholesale.
+**Baseline:** branch head fa17a18e50e6bdbaf6cee50b3faf20fbe72d565f, Windows run 52738525694 (41 engine + 20 UI PASS lines); previous production main d2c42b63cf1b65ecfaf9cb63845dbc96e3a342dd. Recheck both before any changes; evidence is not a substitute for a fresh run.
+**Design:** Home shows honest scan state, PC health estimate separate from measured cleanup completion; navigation designed around user tasks; explicit review/selection before destructive actions. Original product identity; light/dark, BM/EN, smaller windows and keyboard accessibility.
+
+## Global constraints
+- Only edit the integration branch; no production merge, tag, signing, external publication, Store submission or changing Store identity/capabilities without explicit owner approval.
+- Preserve settings, localization, updater signature checks, reversible recovery and existing supported Windows versions. Avoid new dependencies unless justified.
+- Do not remove all copies of duplicates, follow reparse-point ancestors, auto-select high-risk/permanent operations or act on user personal files in tests. Use isolated synthetic fixtures only.
+- No made-up cleanliness percentages, scan results, saved disk space, speed gains or successful certification. Distinguish estimated from measured and recycled from actually freed.
+- Every task uses red-green regression tests where behavior is changed; compile, full engine suite, Desktop and Store UI smoke; capture actual run IDs and log outcomes. Test cancellation, empty state, failed action and disabled items.
+- On a failed run: inspect logs first, repair/revert the current change safely, retest; do not move on or force push. Don't edit tests to conceal bugs.
+- If a task requires Windows hardware, UAC, a private signing key, WACK or Partner Center human action, record blocker with exact required input; continue independent safe work when possible. Don't falsely mark completed.
+- No concurrent task branches or automation writers. Check current head and newest CI before work; don't overwrite user commits. No unbounded repeated retries.
+- All user-facing copy supports English and Bahasa Melayu.
+
+## Automated run protocol
+1. Read this file and GitHub branch/PR metadata, newest commit and Windows CI. Check whether an earlier run is in progress or a developer is editing; don't overlap.
+2. Resume earliest incomplete dependency-ready stage below. Choose exactly one small actionable task, document root cause and expected tests; a task may span multiple runs.
+3. Write failing regression test, commit test to integration branch and capture intended failure on Windows. Implement smallest correction, run full CI. If no CI starts, report and investigate; never claim success without logs.
+4. Update this ledger with commit, GitHub Actions link, pass/fail and remaining gaps. Do not mark a stage green merely on source inspection. Report concise progress to Amzar.
+5. On next run resume next pending task or failure. When all feasible gates pass, prepare draft PR/release checklist and report candidate state: Ready for owner validation or Ready for publish only after every required gate is evidenced. Stop/pause automation at final readiness or if only owner-blocked gates remain; no auto-publish.
+
+## Review focus
+- Changed or missing retained duplicate, junction/hard-link alias, file replaced after scan (S01).
+- Concurrent autoclean/manual operation, aborted elevation, busy app or session restart (S02).
+- Incomplete or cancelled scan, locked files, skipped tasks and false success accounting (S03).
+- Organizer partially completed, recovery after interruption, changed rules and collision (S04).
+- Window at minimum supported width under 200% scaling, long Malay labels, keyboard focus (S07-S09).
+
+## Stage ledger
+
+### S00 — Baseline reconciliation and previous fixes
+Status: PARTIAL VERIFIED. K-01 integration branch exists; K-03 cleaner cancellation and K-04 redirected folder ancestors tested; K-23 score visible and unknown before scanning; K-26 deselect clears manual items; K-31 invalid cache snapshots rejected. Full K-04 direct-file/replacement coverage and K-31 live cancellation remain pending.
+Evidence: https://github.com/AmzSyafxProject/KEMAS/actions/runs/52738525694 (41 engine, 20 UI pass lines). Main and production Store untouched.
+
+### S01 — Duplicate and file-action safety (K-05, K-06, K-28)
+Modify src/Modules.cs, tests/EngineTest.cs, Windows preview workflow. 
+- [ ] Regression: original row cannot be selected; bulk-select picks only duplicate copies. Synthetic 2- and 3-copy groups keep one retained file even if all requested.
+- [ ] Regression: changed content of equal size, missing retained copy, redirected ancestors, alias paths and unreadable files cause skips; confirm compared content at action time.
+- [ ] Implement explicit retained-copy metadata and guarded selection. Revalidate content/size/path at execution, keep at least one verified unaffected original, fail closed on ambiguity; never permanently delete duplicates.
+- [ ] Replace recursive empty-folder search with bounded no-reparse walking; revalidate before recycle, stop on unexpected access or new files. Guard shared cache operations against redirected paths; test links and protected roots.
+- [ ] Green full suite and review before next stage.
+
+### S02 — Admin lifecycle, concurrent operations, scheduling and optimization (K-02, K-08, K-09, K-13)
+Modify src/App.cs, src/Platform.cs, src/Engine.cs, src/GameMode.cs, res/app.manifest and tests after tracing existing launch paths.
+- [ ] Regression: concurrent interactive/autoclean/tray operations share exclusive destructive gate; cancellation and busy result accurate.
+- [ ] Desktop restart to administrator preserves route/settings and existing process on declined UAC; verify elevation actually starts; Store provides accurate supported alternative without unsupported elevation attempt.
+- [ ] Scheduled-task create/disable verifies OS state; no silent success. Least privilege. Game optimization captures and restores both settings, rolls back on partial failure.
+- [ ] Green automated gates; record real interactive UAC and restart validation as mandatory manual gate until performed.
+
+### S03 — Truthful scan and cleaning outcomes (K-03, K-04, K-11, K-12, K-31, K-32, K-33)
+Modify src/MainWindow.Features.cs, src/MainWindow.cs, src/Engine.cs, src/Modules.cs and tests.
+- [ ] Test cancelled/incomplete scan cannot show stale total or clean state. Per-item unknown, scanned, skipped/failed; only completed fresh scan becomes cache.
+- [ ] Test cancellable file/module scans and generation checks; no stale completion after navigation.
+- [ ] Test partial and skipped cleanup not counted fully cleaned; actual measured vs requested bytes separate; cancelled/no-op session does not falsely increment completed count; recycle does not imply disk space freed.
+- [ ] Refresh dashboard and invalidate stale cache after cleaning. Cleanup progress based on verified comparable baseline only; unknown before complete scan; distinct PC health estimate /100.
+- [ ] Green full suite.
+
+### S04 — Organizer and recovery correctness (K-07, K-29, K-34)
+Modify src/MainWindow.Features.cs, src/MainWindow.cs, src/Main.xaml, src/Engine.cs and tests.
+- [ ] Tests changing rule, date format, folders or other-name invalidates preview. Preview supports independent checkbox, all/none within scope, visible destination and selected count. Confirm action uses selected snapshot only.
+- [ ] Test crash journal, file replaced, existing destination conflict, partial undo, retry, scope and redirected paths. No overwritten files. Keep recoverable journal until safe completion.
+- [ ] Green full suite; verify undo for selected subset and settings persistence.
+
+### S05 — Selection system and Cleaner UX (K-18, K-25, K-27, K-26)
+Modify shared file table in src/Modules.cs, Cleaner in src/MainWindow.Features.cs, src/MainWindow.cs, src/Main.xaml, src/Lang.cs, preview workflow.
+- [ ] Test header/toolbar Select All and Deselect All actual check state, tri-state, selected count/size updates, filtering scope and rescan reset; only eligible visible scope. Explicit Select Recommended for standard Cleaner, and distinct Deselect All.
+- [ ] Duplicate Finder selects duplicates only; retain protected originals. Large/Downloads/Empty use explicit user-selected reversible actions, not default all. Residual/app data requires individual review; no bulk risky/permanent/shredder selection. Browser/Deep App bulk selection only after safe scope verified.
+- [ ] Review-confirm-result flow includes risk, action type, selected count, estimated size and skipped/failed state. Green UI and engine suite.
+
+### S06 — Home and visual design system (K-21, K-23, K-24)
+Modify src/Main.xaml, src/MainWindow.cs, src/MainWindow.Features.cs, src/Lang.cs.
+- [ ] Define consistent spacing, type scale, borders, button variants, state colors, icon sizes and light/dark resources. No redundant promotional text.
+- [ ] Redesign Home with health estimate, meaningful scan/cleanup status, real storage/RAM metrics, last action, clear Smart Scan and quick tools. First run shows useful empty state, never fake percent.
+- [ ] Screenshot both languages/themes at normal and compact widths; human visual review of actual screenshots. Verify navigation and status updates.
+
+### S07 — Navigation, discovery and language (K-14, K-15, K-22)
+Modify src/Shell.cs, src/Modules.cs, src/MainWindow.cs, src/Lang.cs.
+- [ ] Primary routes Home, Clean, Files, Performance, All Tools and settings; keep every existing supported function accessible and recovery prominent.
+- [ ] Global search across English/Malay labels and aliases; keyboard focus, no dead ends, clear breadcrumbs/back; correct quick access routing.
+- [ ] Test each route and aliases in both languages; no hidden core feature.
+
+### S08 — Full page redesign and accessibility (K-16, K-17, K-21, K-35)
+Modify src/Main.xaml, src/Modules.cs, src/Shell.cs and resource/layout helpers.
+- [ ] Apply shared patterns to every page: Cleaner, Duplicate, Large, Empty, Downloads, Browser, DeepApp, Residual, Organizer, Storage, Performance, Startup, Apps, Recovery, Settings and remaining registered modules.
+- [ ] Test scroll, resizing, 820/1000/1200/1600 logical widths, 100–200% scaling, BM/EN, light/dark, keyboard-only navigation, focus, screen reader names, reduced motion and contrast.
+- [ ] Actual screenshot visual QA: no clipping, unintentional overlaps or inaccessible actions. Record automated vs manual checks distinctly.
+
+### S09 — Reliability, diagnostics and performance (K-19, K-20)
+- [ ] Controlled cold startup, idle CPU/RAM, scan timings and responsiveness baseline; compare same datasets and machine. No unsupported performance claim.
+- [ ] Fix regressions; no synchronous long work on UI thread; cancel stale jobs. Sanitized opt-in support export; no sensitive personal data or credentials by default.
+- [ ] Test failure, locked paths, low space, no network, concurrent operation and locale; full engine and UI checks green.
+
+### S10 — Release candidate packaging and compatibility (K-10)
+- [ ] Inspect actual repo release scripts and manifest. Preserve existing Microsoft Store package identity, publisher and capability approval; select valid version greater than published 4.1.0.0/actual latest Store version after verification, and correct Desktop semantic version.
+- [ ] Build candidate for Desktop and Store MSIX using existing CI; inspect unpacked manifest, dependencies, version, architecture, package integrity. Verify update signature policy, rollback and clean install/upgrade/uninstall.
+- [ ] Run Windows 10/11 manual device tests, UAC workflow, WACK and package certification validation where available. Mark blocked until genuine evidence. Never request private key/passphrase in chat or expose it in CI.
+- [ ] Record changelog, known limitations, screenshots, release notes, rollback and owner signing/submission checklist. Open draft PR without merging.
+
+### S11 — Final release gate
+- [ ] All critical/high issues resolved or clearly documented as blocking, not silently waived.
+- [ ] Latest exact candidate commit has green full CI, code review, actual Windows functional and visual QA evidence, packaging validated for both editions, clean install and upgrade tests, required WACK/Store capability evidence, owner-controlled signature.
+- [ ] Report Ready for Publish only when all mandatory gates verified. Otherwise report Ready for owner validation with precise outstanding gates. Pause automation when no further safe independent actions remain; do not merge or upload to Store without separate explicit authorization.
+
+## Progress log
+- 2026-12-30: S00 baseline partial verified; next task S01 duplicate protection. No S01 implementation yet.
