@@ -61,6 +61,19 @@ jobs:
                     app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                     var cases = store ? new[] { "Dash:1200", "Clean:1200", "Startup:1200", "WinHealth:1200", "Restore:1200" } : new[] { "Dash:1200", "Dash:900", "Clean:1200" };
                     var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    // Exercise the actual shared checkbox template without starting a personal-file scan.
+                    var grid = (DataGrid)typeof(MainWin).GetMethod("Table", flags).Invoke(main, new object[] { true, new[] { "Fixture" } });
+                    var template = ((DataGridTemplateColumn)grid.Columns[0]).CellTemplate;
+                    var original = new ModRow { IsRetainedCopy = true };
+                    var duplicate = new ModRow();
+                    var originalBox = (CheckBox)template.LoadContent();
+                    var duplicateBox = (CheckBox)template.LoadContent();
+                    originalBox.DataContext = original;
+                    duplicateBox.DataContext = duplicate;
+                    w.Dispatcher.Invoke(DispatcherPriority.Background, new Action(() => { }));
+                    if (originalBox.IsEnabled || originalBox.IsChecked == true || !duplicateBox.IsEnabled)
+                      throw new InvalidOperationException("S01 retained duplicate checkbox is not protected, or an eligible row is disabled.");
+                    Console.WriteLine("PASS S01 retained original checkbox disabled; eligible duplicate enabled.");
                     foreach (var route in cases) {
                       var pair = route.Split(':');
                       var name = pair[0];

@@ -23,7 +23,20 @@ namespace Kemas
 {
     public class ModRow
     {
-        public bool Sel { get; set; }
+        bool selected;
+        bool retainedCopy;
+        // Retention is scan metadata, independent of the translated Copy label.
+        public bool IsRetainedCopy
+        {
+            get { return retainedCopy; }
+            set { retainedCopy = value; if (value) selected = false; }
+        }
+        public bool CanSelect { get { return !IsRetainedCopy; } }
+        public bool Sel
+        {
+            get { return CanSelect && selected; }
+            set { selected = CanSelect && value; }
+        }
         public string C0 { get; set; }
         public string C1 { get; set; }
         public string C2 { get; set; }
@@ -359,6 +372,7 @@ namespace Kemas
             {
                 var f = new FrameworkElementFactory(typeof(CheckBox));
                 f.SetBinding(ToggleButton.IsCheckedProperty, new Binding("Sel") { Mode = BindingMode.TwoWay, UpdateSourceTrigger = UpdateSourceTrigger.PropertyChanged });
+                f.SetBinding(UIElement.IsEnabledProperty, new Binding("CanSelect") { Mode = BindingMode.OneWay });
                 f.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
                 dg.Columns.Add(new DataGridTemplateColumn { CellTemplate = new DataTemplate { VisualTree = f }, Width = new DataGridLength(44) });
             }
@@ -565,7 +579,7 @@ namespace Kemas
             Action doAct = () =>
             {
                 if (dg == null || dg.ItemsSource == null) return;
-                var sel = ((List<ModRow>)dg.ItemsSource).Where(r => r.Sel).ToList();
+                var sel = ((List<ModRow>)dg.ItemsSource).Where(r => r.CanSelect && r.Sel).ToList();
                 if (sel.Count == 0) { Toast(Tx("Tick the items first.", "Tandakan item dahulu."), "E7BA"); return; }
                 long sz = sel.Sum(r => r.Num);
                 Ask(actText + "?", string.Format(confirmText, sel.Count, Fmt.Size(sz)), actText, "E74D", true, () =>
@@ -625,7 +639,7 @@ namespace Kemas
 
         void ModDupes()
         {
-            FileTable("Dupes", Tx("Identical files (same size and same content hash). The first copy in each group is never ticked. Removed copies go to the Recycle Bin.", "Fail serupa (saiz dan hash kandungan sama). Salinan pertama setiap kumpulan tidak ditanda. Salinan dibuang ke Tong Kitar Semula."),
+            FileTable("Dupes", Tx("Identical files (same size and same content hash). The oldest copy in each group is protected and cannot be selected. Removed copies go to the Recycle Bin.", "Fail serupa (saiz dan hash kandungan sama). Salinan tertua setiap kumpulan dilindungi dan tidak boleh dipilih. Salinan dibuang ke Tong Kitar Semula."),
                 Tx("Comparing files...", "Membandingkan fail..."),
                 new[] { Tx("Name", "Nama") + "|3", Tx("Folder", "Folder") + "|4", Tx("Size", "Saiz"), Tx("Group", "Kumpulan"), "!" + Tx("Copy", "Salinan") },
                 cancel =>
@@ -643,13 +657,16 @@ namespace Kemas
                             {
                                 grp++; int i = 0;
                                 foreach (var f in g.OrderBy(x => x.LastWriteTime))
-                                    rows.Add(new ModRow { C0 = f.Name, C1 = f.DirectoryName, C2 = Fmt.Size(kv.Key), C3 = "#" + grp, C4 = i++ == 0 ? Tx("Original (oldest)", "Asal (tertua)") : Tx("Duplicate", "Pendua"), Num = kv.Key, Tag = f.FullName });
+                                {
+                                    bool retained = i++ == 0;
+                                    rows.Add(new ModRow { C0 = f.Name, C1 = f.DirectoryName, C2 = Fmt.Size(kv.Key), C3 = "#" + grp, C4 = retained ? Tx("Original (oldest)", "Asal (tertua)") : Tx("Duplicate", "Pendua"), IsRetainedCopy = retained, Num = kv.Key, Tag = f.FullName });
+                                }
                             }
                             if (grp > 400) break;
                         }
                     return rows;
                 }, Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} duplicate files ({1}) to the Recycle Bin?", "Pindahkan {0} fail pendua ({1}) ke Tong Kitar Semula?"),
-                sel => sel.Count(r => FileOps.Recycle(new[] { (string)r.Tag })));
+                sel => sel.Count(r => r.CanSelect && FileOps.Recycle(new[] { (string)r.Tag })));
         }
 
         void ModEmpty()
