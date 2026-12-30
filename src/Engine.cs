@@ -423,7 +423,7 @@ namespace Kemas
             if (Cancel) return 0;
             try
             {
-                if (!Directory.Exists(path) || IsLink(new DirectoryInfo(path))) return 0;
+                if (!Directory.Exists(path) || HasRedirectedAncestor(new DirectoryInfo(path))) return 0;
                 long fast = Native.FastTreeSize(Path.GetFullPath(path), () => Cancel, olderThan);
                 if (fast >= 0) return fast;
             }
@@ -431,7 +431,7 @@ namespace Kemas
             try
             {
                 var di = new DirectoryInfo(path);
-                if (!di.Exists || IsLink(di)) return 0;
+                if (!di.Exists || HasRedirectedAncestor(di)) return 0;
                 foreach (var f in di.EnumerateFiles()) if (!IsLink(f) && (olderThan == default(DateTime) || f.LastWriteTime < olderThan)) total += f.Length;
                 foreach (var d in di.EnumerateDirectories())
                     if ((d.Attributes & FileAttributes.ReparsePoint) == 0) total += TreeSize(d.FullName, olderThan);
@@ -457,6 +457,13 @@ namespace Kemas
 
         // ---- deleting ----
         static bool IsLink(FileSystemInfo entry) { try { return (entry.Attributes & FileAttributes.ReparsePoint) != 0; } catch { return true; } }
+        // An ordinary child directory may still be reached through a junction/symlink above it.
+        static bool HasRedirectedAncestor(DirectoryInfo directory)
+        {
+            try { for (var p = directory; p != null; p = p.Parent) if (IsLink(p)) return true; }
+            catch { return true; }
+            return false;
+        }
         bool TooRecent(FileSystemInfo f, bool isTemp)
         {
             return isTemp && SkipRecentTemp && f.LastWriteTime > DateTime.Now.AddHours(-24);
@@ -500,7 +507,7 @@ namespace Kemas
             if (full.Length <= 3 || NeverClean.Contains(full)) return false;
             var di = new DirectoryInfo(path);
             if (!di.Exists) return false;
-            if (IsLink(di)) { locked++; return false; }
+            if (HasRedirectedAncestor(di)) { locked++; return false; }
             try
             {
                 foreach (var f in di.GetFiles())
