@@ -76,6 +76,28 @@ namespace Kemas
                 if ((dir.Attributes & FileAttributes.ReparsePoint) != 0 || !dir.Exists) return false;
             return true;
         }
+        // FILE_ID_INFO (Win8+): volume identifier plus 128-bit file ID.
+        // Compare open handles, not path strings; hard links share this identity.
+        [StructLayout(LayoutKind.Sequential)]
+        struct DuplicateFileIdentity
+        {
+            public ulong VolumeSerial, FileIdLow, FileIdHigh;
+        }
+        const int FileIdInfo = 18;
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool GetFileInformationByHandleEx(Microsoft.Win32.SafeHandles.SafeFileHandle file, int infoClass,
+            out DuplicateFileIdentity info, uint bufferSize);
+        static bool TryDuplicateIdentity(FileStream stream, out DuplicateFileIdentity identity)
+        {
+            return GetFileInformationByHandleEx(stream.SafeFileHandle, FileIdInfo, out identity,
+                (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) &&
+                (identity.FileIdLow != 0 || identity.FileIdHigh != 0);
+        }
+        static bool SameDuplicateIdentity(DuplicateFileIdentity a, DuplicateFileIdentity b)
+        {
+            return a.VolumeSerial == b.VolumeSerial && a.FileIdLow == b.FileIdLow && a.FileIdHigh == b.FileIdHigh;
+        }
         // Duplicate action: compare actual bytes, not only the scan-time size or hash.
         // Keep the retained file open without write/delete sharing while recycling the candidate.
         public static bool RecycleDuplicate(ModRow row, Func<IEnumerable<string>, bool> recycle)
@@ -94,6 +116,9 @@ namespace Kemas
                 using (var original = new FileStream(retainedPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 using (var candidate = new FileStream(selectedPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
                 {
+                    DuplicateFileIdentity originalId, candidateId;
+                    if (!TryDuplicateIdentity(original, out originalId) || !TryDuplicateIdentity(candidate, out candidateId) ||
+                        SameDuplicateIdentity(originalId, candidateId)) return false;
                     if (original.Length != row.Num || candidate.Length != row.Num) return false;
                     var a = new byte[64 * 1024]; var b = new byte[a.Length];
                     int count;
