@@ -83,6 +83,11 @@ class T {
       jp.WaitForExit();
       Check(jp.ExitCode==0 && !c.ClearFolder(link,false) && File.Exists(keepFile), "redirected root is not traversed or cleaned");
     }
+    // A normal-looking child reached through a redirected ancestor must also be protected.
+    var safeChild=Path.Combine(keep,"nested"); Directory.CreateDirectory(safeChild);
+    var protectedChild=Path.Combine(safeChild,"protected.txt"); File.WriteAllText(protectedChild,"do not remove");
+    var redirectedChild=Path.Combine(link,"nested");
+    Check(c.TreeSize(redirectedChild)==0 && !c.ClearFolder(redirectedChild,false) && File.Exists(protectedChild), "redirected ancestor prevents measurement and deletion");
     if (Directory.Exists(link)) Directory.Delete(link);
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
