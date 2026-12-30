@@ -457,7 +457,14 @@ namespace Kemas
                 // standard items only - deep items are picked one by one or through Deep Clean
                 var std = targets.Where(t => !OptionalClean(t) && targetChecks[t.Key].IsEnabled).Select(t => targetChecks[t.Key]).ToList();
                 bool all = std.All(c => c.IsChecked == true);
-                foreach (var c in std) c.IsChecked = !all;
+                if (all)
+                {
+                    foreach (var c in targetChecks.Values) c.IsChecked = false;
+                }
+                else
+                {
+                    foreach (var c in std) c.IsChecked = true;
+                }
             };
 
             BT("BtnPreview").Click += (s, e) => StartPreview(null);
