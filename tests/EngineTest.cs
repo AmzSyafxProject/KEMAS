@@ -69,6 +69,27 @@ class T {
       foreach (var row in group) row.Sel=true;
       Check(!group[0].Sel && group.Skip(1).All(row=>row.Sel), "S01 bulk request selects only duplicate copies ("+copies+" copies)");
     }
+    // --- S01: execution must revalidate the retained original and selected copy.
+    // The production duplicate action is exercised with only its shell boundary
+    // substituted. No shell recycle or personal-file enumeration runs in this test.
+    var actionRoot=Path.Combine(root,"duplicate-action"); Directory.CreateDirectory(actionRoot);
+    var retainedPath=Path.Combine(actionRoot,"original.bin");
+    var candidatePath=Path.Combine(actionRoot,"copy.bin");
+    var actionRow=new ModRow { Tag=candidatePath, DuplicateRetainedPath=retainedPath, Num=4, Sel=true };
+    int recycleCalls=0; string[] requestedPaths=null;
+    Func<IEnumerable<string>,bool> shellBoundary=paths=>{ recycleCalls++; requestedPaths=paths.ToArray(); return true; };
+    File.WriteAllText(retainedPath,"same"); File.WriteAllText(candidatePath,"same");
+    Check(FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==1 && requestedPaths.SequenceEqual(new[]{candidatePath}),
+          "S01 unchanged duplicate reaches recycle boundary, never original");
+    recycleCalls=0; File.WriteAllText(candidatePath,"diff");
+    Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+          "S01 changed candidate of equal size skips recycle");
+    File.WriteAllText(candidatePath,"same"); File.WriteAllText(retainedPath,"diff"); recycleCalls=0;
+    Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+          "S01 changed retained original of equal size skips recycle");
+    File.Delete(retainedPath); recycleCalls=0;
+    Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+          "S01 missing retained original skips recycle");
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));

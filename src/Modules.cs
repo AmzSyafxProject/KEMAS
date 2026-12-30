@@ -43,6 +43,7 @@ namespace Kemas
         public string C3 { get; set; }
         public string C4 { get; set; }
         public object Tag;
+        public string DuplicateRetainedPath { get; set; }
         public long Num;
         public string Glyph { get; set; }
         public Brush Tile { get; set; }
@@ -65,6 +66,12 @@ namespace Kemas
             if (list.Count == 0) return true;
             var op = new SHFILEOPSTRUCT { wFunc = 3, pFrom = string.Join("\0", list) + "\0\0", fFlags = 0x40 | 0x10 | 0x4 | 0x400 };
             try { return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted; } catch { return false; }
+        }
+        // Duplicate action seam: the shell recycle operation is the external boundary.
+        // This extraction preserves existing behavior for the regression RED run.
+        public static bool RecycleDuplicate(ModRow row, Func<IEnumerable<string>, bool> recycle)
+        {
+            return row.CanSelect && recycle(new[] { (string)row.Tag });
         }
         static readonly string[] SkipDirs = { "AppData", "OneDrive - ", "$Recycle.Bin" };
         /// Walks the user profile (not AppData), skipping links and unreadable folders.
@@ -666,7 +673,7 @@ namespace Kemas
                         }
                     return rows;
                 }, Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} duplicate files ({1}) to the Recycle Bin?", "Pindahkan {0} fail pendua ({1}) ke Tong Kitar Semula?"),
-                sel => sel.Count(r => r.CanSelect && FileOps.Recycle(new[] { (string)r.Tag })));
+                sel => sel.Count(r => FileOps.RecycleDuplicate(r, FileOps.Recycle)));
         }
 
         void ModEmpty()
