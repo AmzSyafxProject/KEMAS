@@ -86,6 +86,22 @@ jobs:
                       if (name == "Clean") {
                         var optional = (System.Windows.Controls.Expander)w.FindName("CleanAdvanced");
                         if (optional == null || optional.IsExpanded) throw new InvalidOperationException("Advanced cleanup should be collapsed initially");
+                        var checks = (System.Collections.Generic.Dictionary<string, CheckBox>)typeof(MainWin).GetField("targetChecks", flags).GetValue(main);
+                        var advanced = (System.Collections.Generic.List<CleanTarget>)typeof(MainWin).GetField("targets", flags).GetValue(main);
+                        var manual = System.Linq.Enumerable.First(advanced, t => Cleaner.ManualOnly(t) && checks[t.Key].IsEnabled);
+                        foreach (var c in checks.Values) c.IsChecked = false;
+                        checks[manual.Key].IsChecked = true;
+                        var select = (Button)w.FindName("BtnSelAll");
+                        select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        foreach (var t in advanced) {
+                          if (!Cleaner.ManualOnly(t) && checks[t.Key].IsEnabled && checks[t.Key].IsChecked != true) throw new InvalidOperationException("Select all left a standard category unchecked.");
+                          if (t.Key != manual.Key && (Cleaner.ManualOnly(t) || !checks[t.Key].IsEnabled) && checks[t.Key].IsChecked == true) throw new InvalidOperationException("Select all selected a risky or disabled category.");
+                        }
+                        select.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        foreach (var c in checks.Values) if (c.IsChecked == true) throw new InvalidOperationException("Deselect all left a manual category selected.");
+                        Console.WriteLine("PASS Cleaner bulk selection never adds advanced or locked categories; deselect clears everything.");
+                        foreach (var t in advanced) checks[t.Key].IsChecked = t.Default && checks[t.Key].IsEnabled;
+
                       }
                       if (name == "Clean" && store) {
                         var row = (System.Windows.Controls.StackPanel)w.FindName("CleanList");
