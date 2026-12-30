@@ -90,6 +90,45 @@ class T {
     File.Delete(retainedPath); recycleCalls=0;
     Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
           "S01 missing retained original skips recycle");
+    // --- S01: a different path may not represent an independent physical copy.
+    File.WriteAllText(retainedPath,"same"); File.WriteAllText(candidatePath,"same");
+    var hardAlias=Path.Combine(actionRoot,"hard-alias.bin");
+    using (var hp=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c mklink /H \"" + hardAlias + "\" \"" + retainedPath + "\"") { UseShellExecute=false, CreateNoWindow=true })) {
+      hp.WaitForExit();
+      Check(hp.ExitCode==0 && File.Exists(hardAlias), "S01 synthetic hard-link fixture created");
+    }
+    actionRow.Tag=hardAlias; recycleCalls=0;
+    Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0 && File.Exists(retainedPath),
+          "S01 hard-link alias of retained file must not reach recycle");
+    actionRow.Tag=retainedPath; recycleCalls=0;
+    Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+          "S01 same retained path skips recycle");
+    var redirectTarget=Path.Combine(actionRoot,"real-folder"); Directory.CreateDirectory(redirectTarget);
+    File.WriteAllText(Path.Combine(redirectTarget,"inside.bin"),"same");
+    var dupJunction=Path.Combine(actionRoot,"redirect-folder");
+    using (var jp2=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c mklink /J \"" + dupJunction + "\" \"" + redirectTarget + "\"") { UseShellExecute=false, CreateNoWindow=true })) {
+      jp2.WaitForExit();
+      Check(jp2.ExitCode==0 && Directory.Exists(dupJunction), "S01 synthetic duplicate junction fixture created");
+    }
+    try {
+      actionRow.Tag=Path.Combine(dupJunction,"inside.bin"); recycleCalls=0;
+      Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+            "S01 candidate through redirected ancestor skips recycle");
+      actionRow.Tag=candidatePath; actionRow.DuplicateRetainedPath=Path.Combine(dupJunction,"inside.bin"); recycleCalls=0;
+      Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+            "S01 retained file through redirected ancestor skips recycle");
+    } finally { if (Directory.Exists(dupJunction)) Directory.Delete(dupJunction); }
+    actionRow.Tag=candidatePath; actionRow.DuplicateRetainedPath=retainedPath;
+    using (var duplicateLock=new FileStream(candidatePath,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
+      recycleCalls=0;
+      Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+            "S01 unreadable locked candidate skips recycle");
+    }
+    using (var originalLock=new FileStream(retainedPath,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
+      recycleCalls=0;
+      Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+            "S01 unreadable locked retained file skips recycle");
+    }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));
