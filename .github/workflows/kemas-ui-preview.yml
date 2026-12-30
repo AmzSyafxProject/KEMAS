@@ -59,7 +59,7 @@ jobs:
                     main.Build();
                     var w = main.W;
                     app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                    var cases = store ? new[] { "Clean:1200", "Startup:1200", "WinHealth:1200", "Restore:1200" } : new[] { "Clean:1200" };
+                    var cases = store ? new[] { "Dash:1200", "Clean:1200", "Startup:1200", "WinHealth:1200", "Restore:1200" } : new[] { "Dash:1200", "Dash:900", "Clean:1200" };
                     var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
                     foreach (var route in cases) {
                       var pair = route.Split(':');
@@ -82,6 +82,17 @@ jobs:
                       if (name == "Dash") {
                         var start = (System.Windows.Controls.TextBlock)w.FindName("HomeScanTitle");
                         if (start == null || string.IsNullOrWhiteSpace(start.Text)) throw new InvalidOperationException("Home scan empty state missing");
+                        var score = (TextBlock)w.FindName("ScoreText");
+                        // Follow the logical parents; the window is rendered off-screen in this harness.
+                        for (DependencyObject node = score; node != null; node = LogicalTreeHelper.GetParent(node)) {
+                          var element = node as UIElement;
+                          if (element != null && element.Visibility != Visibility.Visible) throw new InvalidOperationException("Dashboard score is hidden.");
+                        }
+                        if (score == null || score.Text != "—") throw new InvalidOperationException("Unscanned dashboard must not display a numeric health estimate.");
+                        var arc = (System.Windows.Shapes.Path)w.FindName("RingArc");
+                        if (arc == null || arc.Data != null) throw new InvalidOperationException("Unscanned dashboard must not show a filled health ring.");
+                        Console.WriteLine("PASS Home shows an accessible health score placeholder without inventing a percentage.");
+
                       }
                       if (name == "Clean") {
                         var optional = (System.Windows.Controls.Expander)w.FindName("CleanAdvanced");
