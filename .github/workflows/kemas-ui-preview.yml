@@ -101,6 +101,33 @@ jobs:
                         foreach (var c in checks.Values) if (c.IsChecked == true) throw new InvalidOperationException("Deselect all left a manual category selected.");
                         Console.WriteLine("PASS Cleaner bulk selection never adds advanced or locked categories; deselect clears everything.");
                         foreach (var t in advanced) checks[t.Key].IsChecked = t.Default && checks[t.Key].IsEnabled;
+                        if (!store && mode == "light") {
+                          var apply = typeof(MainWin).GetMethod("ApplyScanCache", flags);
+                          byte[] oldCache = File.Exists(ScanCache.FilePath) ? File.ReadAllBytes(ScanCache.FilePath) : null;
+                          try {
+                            var cached = new ScanCache { At = DateTime.Now.ToString("o") };
+                            cached.Keys.Add("usertemp"); cached.Sizes.Add(1234);
+                            cached.Save();
+                            if ((bool)apply.Invoke(main, null)) throw new InvalidOperationException("Partial scan cache incorrectly marked complete.");
+                            if (advanced.Find(t => t.Key == "usertemp").Size == 1234) throw new InvalidOperationException("Rejected cache mutated scan results.");
+                            cached.Keys.Clear(); cached.Sizes.Clear();
+                            foreach (var t in advanced) { cached.Keys.Add(t.Key); cached.Sizes.Add(1024); }
+                            cached.At = DateTime.Now.AddHours(1).ToString("o"); cached.Save();
+                            if ((bool)apply.Invoke(main, null)) throw new InvalidOperationException("Future scan cache accepted.");
+                            cached.At = DateTime.Now.ToString("o");
+                            var last = cached.Keys[cached.Keys.Count - 1]; cached.Keys[cached.Keys.Count - 1] = cached.Keys[0]; cached.Save();
+                            if ((bool)apply.Invoke(main, null)) throw new InvalidOperationException("Duplicate cache key accepted.");
+                            cached.Keys[cached.Keys.Count - 1] = last; cached.Sizes[0] = -1; cached.Save();
+                            if ((bool)apply.Invoke(main, null)) throw new InvalidOperationException("Negative cache size accepted.");
+                            cached.Sizes[0] = 1024; cached.Save();
+                            if (!(bool)apply.Invoke(main, null)) throw new InvalidOperationException("Complete fresh scan cache rejected.");
+                            if ((int)typeof(MainWin).GetField("homeScanState", flags).GetValue(main) != 2) throw new InvalidOperationException("Complete fresh scan cache did not set complete state.");
+                            Console.WriteLine("PASS Scan cache rejects incomplete, future, duplicate and negative records; accepts a complete fresh snapshot.");
+                          } finally {
+                            if (oldCache == null) File.Delete(ScanCache.FilePath); else File.WriteAllBytes(ScanCache.FilePath, oldCache);
+                          }
+                        }
+
 
                       }
                       if (name == "Clean" && store) {
