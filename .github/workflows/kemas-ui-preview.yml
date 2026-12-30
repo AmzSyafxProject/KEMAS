@@ -64,6 +64,7 @@ jobs:
                     // Exercise the actual shared checkbox template without starting a personal-file scan.
                     var grid = (DataGrid)typeof(MainWin).GetMethod("Table", flags).Invoke(main, new object[] { true, new[] { "Fixture" } });
                     var template = ((DataGridTemplateColumn)grid.Columns[0]).CellTemplate;
+                    template.Seal(); // WPF normally seals the template when a cell is realized.
                     var original = new ModRow { IsRetainedCopy = true };
                     var duplicate = new ModRow();
                     var originalBox = (CheckBox)template.LoadContent();
