@@ -84,6 +84,22 @@ class T {
       Check(jp.ExitCode==0 && !c.ClearFolder(link,false) && File.Exists(keepFile), "redirected root is not traversed or cleaned");
     }
     if (Directory.Exists(link)) Directory.Delete(link);
+    // --- cancellation: never start new destructive operations after Stop.
+    var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
+    var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
+    var abortCleaner=new Cleaner { Cancel=true };
+    int beforeCalls=0, customCalls=0, afterCalls=0;
+    var abortResult=abortCleaner.Clean(new CleanTarget { Key="fixture", Before=()=>beforeCalls++, Custom=()=>customCalls++, After=()=>afterCalls++, Files=()=>new[]{new FileInfo(abortFile)} });
+    Check(beforeCalls==0 && customCalls==0 && afterCalls==0 && File.Exists(abortFile) && abortResult.Freed==0 && abortResult.State!=ItemState.Done, "pre-cancelled target performs no work");
+    var stopDir=Path.Combine(root,"stop-mid"); Directory.CreateDirectory(stopDir);
+    var stopFile=Path.Combine(stopDir,"keep.txt"); File.WriteAllText(stopFile,"0123456789");
+    var direct=Path.Combine(root,"direct.txt"); File.WriteAllText(direct,"1234");
+    var stopCleaner=new Cleaner();
+    int customAfterStop=0, cleanupAfterStop=0;
+    var stopped=stopCleaner.Clean(new CleanTarget { Key="fixture", Before=()=>stopCleaner.Cancel=true, Custom=()=>customAfterStop++, After=()=>cleanupAfterStop++, Folders=()=>new[]{stopDir}, Files=()=>new[]{new FileInfo(direct)} });
+    Check(customAfterStop==0 && File.Exists(stopFile) && File.Exists(direct), "mid-target cancellation skips custom and file removal");
+    Check(cleanupAfterStop==1, "started preparation still receives teardown on cancellation");
+    Check(stopped.State!=ItemState.Done && stopped.Freed==0, "cancelled target reports no reclaimed bytes when nothing was removed");
     // --- update tags
     Check(Updater.ParseTag("v3.1.0")==new Version(3,1,0) && Updater.ParseTag("3.2")==new Version(3,2) && Updater.ParseTag("v4")==new Version(4,0) && Updater.ParseTag("abc")==null, "release tag parsing");
     Check(Updater.ParseTag("v4.1.2")>AppInfo.ParsedVersion && !(Updater.ParseTag("v4.1.1")>AppInfo.ParsedVersion) && !(Updater.ParseTag("v3.2.0")>AppInfo.ParsedVersion), "version compare");

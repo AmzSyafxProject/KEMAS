@@ -1,7 +1,7 @@
 name: KEMAS Windows UI preview
 on:
   push:
-    branches: [design/kemas-ui-refresh, main, release/kemas-4.1.1-signing]
+    branches: [design/kemas-ui-refresh, main, release/kemas-4.1.1-signing, development/5.0-integration]
 permissions:
   contents: read
 jobs:
