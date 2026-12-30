@@ -84,10 +84,14 @@ jobs:
                         if (start == null || string.IsNullOrWhiteSpace(start.Text)) throw new InvalidOperationException("Home scan empty state missing");
                         var score = (TextBlock)w.FindName("ScoreText");
                         // Follow the logical parents; the window is rendered off-screen in this harness.
+                        var dashboard = (FrameworkElement)w.FindName("PageDash");
+                        bool reachesDashboard = false;
                         for (DependencyObject node = score; node != null; node = LogicalTreeHelper.GetParent(node)) {
                           var element = node as UIElement;
-                          if (element != null && element.Visibility != Visibility.Visible) throw new InvalidOperationException("Dashboard score is hidden.");
+                          if (element != null && element.Visibility != Visibility.Visible) throw new InvalidOperationException("Dashboard score is hidden by " + node.GetType().Name + ".");
+                          if (object.ReferenceEquals(node, dashboard)) { reachesDashboard = true; break; }
                         }
+                        if (!reachesDashboard) throw new InvalidOperationException("Dashboard score is not part of Home.");
                         if (score == null || score.Text != "—") throw new InvalidOperationException("Unscanned dashboard must not display a numeric health estimate.");
                         var arc = (System.Windows.Shapes.Path)w.FindName("RingArc");
                         if (arc == null || arc.Data != null) throw new InvalidOperationException("Unscanned dashboard must not show a filled health ring.");
