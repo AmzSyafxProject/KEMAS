@@ -108,11 +108,22 @@ namespace Kemas
         {
             var c = ScanCache.Load(); DateTime at;
             if (c == null || c.Keys == null || c.Sizes == null || c.Keys.Count != c.Sizes.Count || !DateTime.TryParse(c.At, null, System.Globalization.DateTimeStyles.RoundtripKind, out at)) return false;
-            if ((DateTime.Now - at).TotalHours > 24) return false;
-            int hit = 0;
-            for (int i = 0; i < c.Keys.Count; i++) { var t = targets.FirstOrDefault(x => x.Key == c.Keys[i]); if (t != null) { t.Size = c.Sizes[i]; SetTargetSize(t); hit++; } }
-            if (hit == 0) return false;
-            scanned = true; junkTotal = targets.Sum(t => t.Size); lastScanAt = at;
+            var age = DateTime.UtcNow - at.ToUniversalTime();
+            if (age < TimeSpan.Zero || age > TimeSpan.FromHours(24)) return false;
+            // Validate the complete snapshot before mutating any current target or UI state.
+            var keys = new HashSet<string>(c.Keys, StringComparer.Ordinal);
+            if (c.Keys.Count != targets.Count || keys.Count != c.Keys.Count ||
+                !keys.SetEquals(targets.Select(t => t.Key)) || c.Sizes.Any(size => size < 0)) return false;
+            long total;
+            try { total = c.Sizes.Sum(); } catch (OverflowException) { return false; }
+            scanned = true;
+            for (int i = 0; i < c.Keys.Count; i++)
+            {
+                var t = targets.First(x => x.Key == c.Keys[i]);
+                t.Size = c.Sizes[i];
+                SetTargetSize(t);
+            }
+            junkTotal = total; lastScanAt = at.ToLocalTime();
             TB("JunkText").Text = Fmt.Size(junkTotal);
             TB("JunkSub").Text = string.Format(Tx("From the scan at {0}", "Daripada imbasan pada {0}"), at.ToString("HH:mm"));
             homeScanState = 2; RefreshHomeScan();
