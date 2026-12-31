@@ -522,6 +522,72 @@ class T {
       Check(FileOps.FindEmptyFolderRows(emptyScanHidden,()=>false).Count==0,
             "S01 outer empty scan refuses a hidden source root");
     } finally { File.SetAttributes(emptyScanHidden,File.GetAttributes(emptyScanHidden)&~FileAttributes.Hidden); }
+    // S01 RED: the action must preserve the exact scan scope and selected
+    // directory identity, not act solely on a path that happens to be empty.
+    var emptyActionRoot=Path.Combine(root,"empty-action-profile");
+    var emptyActionDir=Path.Combine(emptyActionRoot,"ordinary");
+    var emptyActionOutside=Path.Combine(root,"empty-action-profile-other");
+    var emptyActionApp=Path.Combine(emptyActionRoot,"appdata");
+    var emptyActionDot=Path.Combine(emptyActionRoot,".settings");
+    var emptyActionHidden=Path.Combine(emptyActionRoot,"hidden-parent");
+    var emptyActionHiddenChild=Path.Combine(emptyActionHidden,"child");
+    Directory.CreateDirectory(emptyActionDir); Directory.CreateDirectory(emptyActionOutside);
+    Directory.CreateDirectory(emptyActionApp); Directory.CreateDirectory(emptyActionDot);
+    Directory.CreateDirectory(emptyActionHiddenChild);
+    try {
+      var emptyActionRow=FileOps.FindEmptyFolderRows(emptyActionRoot,()=>false).Single(x=>(string)x.Tag==emptyActionDir);
+      emptyActionRow.Sel=true;
+      int emptyActionCalls=0;
+      string[] emptyActionPaths=null;
+      Func<IEnumerable<string>,bool> emptyActionBoundary=paths=>{ emptyActionCalls++; emptyActionPaths=paths.ToArray(); return true; };
+      Func<bool> emptyActionRefused=()=>{
+        emptyActionCalls=0;
+        return !FileOps.RecycleEmptyFolder(emptyActionRoot,emptyActionRow,emptyActionBoundary) && emptyActionCalls==0;
+      };
+      Check(FileOps.RecycleEmptyFolder(emptyActionRoot,emptyActionRow,emptyActionBoundary) && emptyActionCalls==1 &&
+        emptyActionPaths.SequenceEqual(new[]{emptyActionDir}), "S01 eligible empty row reaches only exact selected directory boundary");
+      foreach (var protectedActionPath in new[]{emptyActionRoot,emptyActionOutside,emptyActionApp,emptyActionDot,emptyActionHiddenChild}) {
+        if (protectedActionPath==emptyActionHiddenChild)
+          File.SetAttributes(emptyActionHidden,File.GetAttributes(emptyActionHidden)|FileAttributes.Hidden);
+        emptyActionRow.Tag=protectedActionPath;
+        Check(emptyActionRefused(),"S01 empty action rejects scope root, outside or excluded path: "+Path.GetFileName(protectedActionPath));
+      }
+      emptyActionRow.Tag=emptyActionDir;
+      emptyActionRow.Sel=false;
+      Check(emptyActionRefused(),"S01 empty action refuses unselected row");
+      emptyActionRow.Sel=true;
+      var emptyActionNewFile=Path.Combine(emptyActionDir,"late.txt");
+      File.WriteAllText(emptyActionNewFile,"synthetic");
+      Check(emptyActionRefused() && File.Exists(emptyActionNewFile),"S01 empty action refuses file arriving after scan");
+      File.Delete(emptyActionNewFile);
+      var emptyActionParked=Path.Combine(emptyActionRoot,"parked");
+      Directory.Move(emptyActionDir,emptyActionParked);
+      Directory.CreateDirectory(emptyActionDir);
+      Check(emptyActionRefused() && Directory.Exists(emptyActionParked) && Directory.Exists(emptyActionDir),
+        "S01 empty action refuses different directory identity substituted after scan");
+    } finally { File.SetAttributes(emptyActionHidden,File.GetAttributes(emptyActionHidden)&~FileAttributes.Hidden); }
+    // Native late arrivals: actual Windows handoff with synthetic empty
+    // directory. The diagnostic schedules one new file after initial checks.
+    foreach (var emptyLateHook in new[]{"SetOperationFlags hr=0x","PreDeleteItem flags=0x"}) {
+      var emptyLateRoot=Path.Combine(root,"empty-late-"+Guid.NewGuid().ToString("N"));
+      var emptyLateDir=Path.Combine(emptyLateRoot,"selected");
+      Directory.CreateDirectory(emptyLateDir);
+      var emptyLateRow=FileOps.FindEmptyFolderRows(emptyLateRoot,()=>false).Single(x=>(string)x.Tag==emptyLateDir);
+      emptyLateRow.Sel=true;
+      var emptyLateFile=Path.Combine(emptyLateDir,"new.bin");
+      bool emptyLateAttempted=false;
+      var emptyLateResult=FileOps.RecycleEmptyFolderNative(emptyLateRoot,emptyLateRow,message=>{
+        Console.WriteLine("INFO native empty late "+message);
+        if (emptyLateAttempted || !message.StartsWith(emptyLateHook,StringComparison.Ordinal)) return;
+        File.WriteAllBytes(emptyLateFile,differentBytes);
+        emptyLateAttempted=true;
+      });
+      Console.WriteLine("INFO native empty late hook="+emptyLateHook+", attempted="+emptyLateAttempted+
+        ", result="+emptyLateResult+", file exists="+File.Exists(emptyLateFile));
+      Check(emptyLateAttempted,"S01 native empty action late-arrival injection reached: "+emptyLateHook);
+      Check(!emptyLateResult && File.Exists(emptyLateFile) && File.ReadAllBytes(emptyLateFile).SequenceEqual(differentBytes),
+        "S01 native empty action refuses newly arrived synthetic file: "+emptyLateHook);
+    }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));

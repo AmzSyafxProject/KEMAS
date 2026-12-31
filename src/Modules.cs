@@ -590,6 +590,17 @@ namespace Kemas
             }
             catch { return new List<ModRow>(); }
         }
+        // RED: extract the existing action without adding scope or native
+        // revalidation yet; both UI and tests use this action entry point.
+        internal static bool RecycleEmptyFolderNative(string root, ModRow row, Action<string> diagnostic = null)
+        {
+            return RecycleEmptyFolder(root, row, paths => Recycle(paths, diagnostic));
+        }
+        internal static bool RecycleEmptyFolder(string root, ModRow row, Func<IEnumerable<string>, bool> recycle)
+        {
+            var path = row == null ? null : row.Tag as string;
+            return recycle != null && IsEmptyFolderTree(path, () => false) && recycle(new[] { path });
+        }
         public static long DirSize(string dir)
         {
             long n = 0;
@@ -1156,7 +1167,7 @@ namespace Kemas
                 Tx("Looking for empty folders...", "Mencari folder kosong..."),
                 new[] { Tx("Folder", "Folder") + "|2", Tx("Location", "Lokasi") + "|5", Tx("Created", "Dicipta") },
                 cancel => FileOps.FindEmptyFolderRows(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), cancel), Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} empty folders to the Recycle Bin?", "Pindahkan {0} folder kosong ke Tong Kitar Semula?"),
-                sel => sel.Count(r => { var p = (string)r.Tag; return FileOps.IsEmptyFolderTree(p, () => false) && FileOps.Recycle(new[] { p }); }));
+                sel => sel.Count(r => FileOps.RecycleEmptyFolderNative(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), r)));
         }
 
         void ModDownloads()
