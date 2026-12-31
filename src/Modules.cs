@@ -144,7 +144,10 @@ namespace Kemas
                 Diagnostic?.Invoke("PostDeleteItem flags=0x" + flags.ToString("X8") + ", hr=0x" + result.ToString("X8") + ", created=" + (created != IntPtr.Zero));
                 // Microsoft documents created as the newly recycled Shell item,
                 // and NULL for a permanent deletion. Never claim the latter as success.
-                if (result != 0 || created == IntPtr.Zero) { Failed = true; return AbortRecycle; }
+                // RecycleItem can complete with COPYENGINE_S_DONT_PROCESS_CHILDREN
+                // (sherrors.h 0x00270008). Do not accept other positive statuses
+                // (e.g. user ignored/pending) as evidence of a completed recycle.
+                if ((result != 0 && result != 0x00270008) || created == IntPtr.Zero) { Failed = true; return AbortRecycle; }
                 Recycled++;
                 return 0;
             }

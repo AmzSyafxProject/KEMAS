@@ -230,6 +230,19 @@ class T {
     policyCalls=0;
     Check(!FileOps.RecycleWithNative(new[]{recyclePresent},(nativeItems,nativeFlags)=>{policyCalls++;return false;}) &&
           policyCalls==1 && File.Exists(recyclePresent), "S01 refused recycle has no permanent-delete fallback");
+    // Callback result controls use opaque non-null sentinel pointers; these
+    // are never dereferenced or passed to Windows. Require a created item even
+    // for a documented success, and reject ignored/pending/error statuses.
+    var callbackItem=new IntPtr(1);
+    var callbackCreated=new IntPtr(2);
+    Check(new FileOps.RecycleProgressSink().PostDeleteItem(0x80,callbackItem,0x00270008,callbackCreated)==0,
+          "S01 callback accepts documented recycle success status with created item");
+    Check(new FileOps.RecycleProgressSink().PostDeleteItem(0x80,callbackItem,0x00270008,IntPtr.Zero)<0,
+          "S01 callback rejects recycle status without created item");
+    Check(new FileOps.RecycleProgressSink().PostDeleteItem(0x80,callbackItem,0x00270005,callbackCreated)<0 &&
+          new FileOps.RecycleProgressSink().PostDeleteItem(0x80,callbackItem,0x0027000B,callbackCreated)<0 &&
+          new FileOps.RecycleProgressSink().PostDeleteItem(0x80,callbackItem,unchecked((int)0x80004004),callbackCreated)<0,
+          "S01 callback rejects ignored pending and failed result even with created pointer");
     // Native integration control: this isolated file may be moved only by the
     // explicit recycle-only adapter. Its success requires the actual Windows
     // PostDeleteItem callback to report a newly created Recycle Bin item.
