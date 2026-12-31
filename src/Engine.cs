@@ -449,7 +449,12 @@ namespace Kemas
                 // temp folders: files from the last 24 h are kept by the clean, so they are not counted as junk either
                 var cutoff = SkipRecentTemp && (t.Key == "usertemp" || t.Key == "wintemp") ? DateTime.Now.AddHours(-24) : default(DateTime);
                 if (t.Folders != null) foreach (var p in t.Folders()) if (!string.IsNullOrEmpty(p)) total += TreeSize(p, cutoff);
-                if (t.Files != null) foreach (var f in t.Files()) total += f.Length;
+                if (t.Files != null) foreach (var f in t.Files())
+                {
+                    if (Cancel) break;
+                    FileInfo verified;
+                    if (TryDirectFile(f, out verified)) total += verified.Length;
+                }
             }
             catch { }
             return total;
@@ -463,6 +468,30 @@ namespace Kemas
             try { for (var p = directory; p != null; p = p.Parent) if (IsLink(p)) return true; }
             catch { return true; }
             return false;
+        }
+        // Explicit file targets (logs, dumps, thumbnails) need the same ancestor
+        // protection as folder targets. Read fresh attributes from the root down,
+        // before touching a possibly redirected descendant.
+        static bool TryDirectFile(FileInfo supplied, out FileInfo verified)
+        {
+            verified = null;
+            try
+            {
+                if (supplied == null) return false;
+                var fresh = new FileInfo(supplied.FullName);
+                var parents = new Stack<DirectoryInfo>();
+                for (var p = fresh.Directory; p != null; p = p.Parent) parents.Push(p);
+                while (parents.Count != 0)
+                {
+                    var attr = parents.Pop().Attributes;
+                    if ((attr & FileAttributes.Directory) == 0 || (attr & FileAttributes.ReparsePoint) != 0) return false;
+                }
+                var attributes = fresh.Attributes;
+                if (!fresh.Exists || (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
+                verified = fresh;
+                return true;
+            }
+            catch { return false; }
         }
         bool TooRecent(FileSystemInfo f, bool isTemp)
         {
@@ -581,8 +610,10 @@ namespace Kemas
                     foreach (var f in t.Files())
                     {
                         if (Cancel) break;
-                        if (IsProtectedFile(f.FullName)) continue;
-                        try { f.Delete(); } catch { locked++; }
+                        FileInfo verified;
+                        if (!TryDirectFile(f, out verified)) { locked++; continue; }
+                        if (IsProtectedFile(verified.FullName)) continue;
+                        try { verified.Delete(); } catch { locked++; }
                     }
                 }
             }
