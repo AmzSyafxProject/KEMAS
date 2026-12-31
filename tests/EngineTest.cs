@@ -733,6 +733,52 @@ class T {
       if (Directory.Exists(discoverAlias) && (File.GetAttributes(discoverAlias)&FileAttributes.ReparsePoint)!=0)
         Directory.Delete(discoverAlias,false);
     }
+    // S01 RED: actual selected cache row action must not rescan and delete
+    // a different set than the one measured for the user's review.
+    var cacheSnapshotScope=Path.Combine(root,"cache-snapshot-scope");
+    Directory.CreateDirectory(cacheSnapshotScope);
+    foreach (var snapshotCase in new[]{"normal","unselected","forged","tamper","directory-swap","file-swap","modified","late","missing"}) {
+      var snapDir=Path.Combine(cacheSnapshotScope,snapshotCase,"Cache");
+      Directory.CreateDirectory(snapDir);
+      var snapFirst=Path.Combine(snapDir,"first.bin");
+      var snapOther=Path.Combine(snapDir,"other.bin");
+      File.WriteAllText(snapFirst,"first"); File.WriteAllText(snapOther,"other");
+      var snapRow=FileOps.CreateCacheRow(snapDir,new[]{cacheSnapshotScope});
+      Check(snapRow!=null && snapRow.Num==10,"S01 cache snapshot scan measures exact fixture: "+snapshotCase);
+      snapRow.Sel=true;
+      var snapTarget=snapDir;
+      if (snapshotCase=="unselected") snapRow.Sel=false;
+      if (snapshotCase=="forged") snapRow=new ModRow { Tag=snapDir, Num=10, Sel=true };
+      if (snapshotCase=="tamper") {
+        snapTarget=Path.Combine(cacheSnapshotScope,"tampered-target","Cache");
+        Directory.CreateDirectory(snapTarget);
+        File.WriteAllText(Path.Combine(snapTarget,"keep.bin"),"keep");
+        snapRow.Tag=snapTarget;
+      }
+      if (snapshotCase=="directory-swap") {
+        Directory.Move(snapDir,snapDir+"-parked");
+        Directory.CreateDirectory(snapDir);
+        File.WriteAllText(snapFirst,"first"); File.WriteAllText(snapOther,"other");
+      }
+      if (snapshotCase=="file-swap") {
+        File.Move(snapFirst,snapFirst+".parked");
+        File.WriteAllText(snapFirst,"first");
+      }
+      if (snapshotCase=="modified") {
+        File.WriteAllText(snapFirst,"CHNGE");
+        File.SetLastWriteTimeUtc(snapFirst,DateTime.UtcNow.AddDays(-3));
+      }
+      if (snapshotCase=="late") File.WriteAllText(Path.Combine(snapDir,"new.bin"),"new");
+      if (snapshotCase=="missing") File.Delete(snapFirst);
+      var cacheSnapRemoved=FileOps.CleanCacheRow(snapRow,new[]{cacheSnapshotScope});
+      if (snapshotCase=="normal") Check(cacheSnapRemoved==10 && Directory.Exists(snapDir) &&
+        !File.Exists(snapFirst) && !File.Exists(snapOther),"S01 unchanged selected cache snapshot cleans exact measured fixture");
+      else Check(cacheSnapRemoved==0 && File.Exists(snapOther) &&
+        (snapshotCase=="missing" || File.Exists(snapFirst)) &&
+        (snapshotCase!="tamper" || File.Exists(Path.Combine(snapTarget,"keep.bin"))) &&
+        (snapshotCase!="late" || File.Exists(Path.Combine(snapDir,"new.bin"))),
+        "S01 cache snapshot rejects changed or unauthorized action and preserves fixture: "+snapshotCase);
+    }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));

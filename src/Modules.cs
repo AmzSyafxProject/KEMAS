@@ -965,6 +965,17 @@ namespace Kemas
         }
         /// Deletes only verified contents of an allowed cache folder; files in
         /// use are skipped. Returns logical file bytes removed, not disk space.
+        // RED: share the existing measurement/action behavior with both UI
+        // modules, without snapshot enforcement yet.
+        internal static ModRow CreateCacheRow(string path, IEnumerable<string> allowedRoots)
+        {
+            long bytes = DirSize(path);
+            return bytes <= 0 ? null : new ModRow { Tag = path, Num = bytes };
+        }
+        internal static long CleanCacheRow(ModRow row, IEnumerable<string> allowedRoots)
+        {
+            return row == null ? 0 : EmptyDir(row.Tag as string, allowedRoots);
+        }
         public static long EmptyDir(string dir)
         {
             return EmptyDir(dir, new[] {
@@ -1572,9 +1583,16 @@ namespace Kemas
             FileTable("DeepApp", Tx("Cache folders that apps rebuild by themselves (Cache, Code Cache, GPU cache). Settings, logins and your data are not touched.", "Folder cache yang dibina semula oleh apps (Cache, Code Cache, cache GPU). Tetapan, log masuk dan data anda tidak disentuh."),
                 Tx("Measuring app caches...", "Mengukur cache apps..."),
                 new[] { Tx("App", "Apps") + "|2", Tx("Cache folder", "Folder cache") + "|5", Tx("Size", "Saiz") },
-                cancel => FileOps.DiscoverDeepCaches(new[] { Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) }, cancel).Select(t => { long n = FileOps.DirSize(t.Item2); return new ModRow { C0 = t.Item1, C1 = t.Item2, C2 = Fmt.Size(n), Num = n, Tag = t.Item2 }; }).Where(r => r.Num > 1024 * 1024).OrderByDescending(r => r.Num).ToList(),
+                cancel => {
+                    var scopes = new[] { Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) };
+                    return FileOps.DiscoverDeepCaches(scopes, cancel).Select(t => {
+                        var r = FileOps.CreateCacheRow(t.Item2, scopes);
+                        if (r != null) { r.C0 = t.Item1; r.C1 = t.Item2; r.C2 = Fmt.Size(r.Num); }
+                        return r;
+                    }).Where(r => r != null && r.Num > 1024 * 1024).OrderByDescending(r => r.Num).ToList();
+                },
                 Tx("Clean selected", "Bersihkan dipilih"), Tx("Empty {0} cache folders ({1})? Close those apps first; files in use are skipped.", "Kosongkan {0} folder cache ({1})? Tutup apps itu dahulu; fail yang digunakan dilangkau."),
-                sel => sel.Count(r => FileOps.EmptyDir((string)r.Tag) > 0));
+                sel => sel.Count(r => FileOps.CleanCacheRow(r, new[] { Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) }) > 0));
         }
 
         void ModResidual()
@@ -1626,11 +1644,14 @@ namespace Kemas
                     foreach (var b in browsers)
                     {
                         var dirs = FileOps.DiscoverBrowserCaches(b.Item2, new[] { la, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) }, cancel);
-                        foreach (var d in dirs.Distinct()) { long n = FileOps.DirSize(d); if (n > 0) rows.Add(new ModRow { C0 = b.Item1, C1 = Tx("Cache", "Cache") + " · " + Path.GetFileName(d), C2 = d, C3 = Fmt.Size(n), Num = n, Tag = d }); }
+                        foreach (var d in dirs.Distinct()) {
+                            var r = FileOps.CreateCacheRow(d, new[] { la, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) });
+                            if (r != null) { r.C0 = b.Item1; r.C1 = Tx("Cache", "Cache") + " · " + Path.GetFileName(d); r.C2 = d; r.C3 = Fmt.Size(r.Num); rows.Add(r); }
+                        }
                     }
                     return rows.OrderByDescending(r => r.Num).ToList();
                 }, Tx("Clean selected", "Bersihkan dipilih"), Tx("Empty {0} browser cache folders ({1})? Pages may load a little slower once.", "Kosongkan {0} folder cache pelayar ({1})? Halaman mungkin lambat sedikit sekali."),
-                sel => sel.Count(r => FileOps.EmptyDir((string)r.Tag) > 0), true);
+                sel => sel.Count(r => FileOps.CleanCacheRow(r, new[] { la, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) }) > 0), true);
         }
 
         // ============================================================ OVERVIEW
