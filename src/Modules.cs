@@ -72,9 +72,18 @@ namespace Kemas
         {
             if (paths == null || shell == null) return false;
             var list = paths.ToList();
-            // A missing source is a skipped request, not a successful (partial) recycle.
-            if (list.Count == 0 || list.Any(p => !File.Exists(p) && !Directory.Exists(p))) return false;
+            // A missing or non-drive-absolute source is a skipped request.
+            // SHFileOperation ignores undo for non-fully-qualified source names.
+            if (list.Count == 0 || list.Any(p => !HasDriveAbsolutePath(p) || (!File.Exists(p) && !Directory.Exists(p)))) return false;
             return shell(list);
+        }
+        static bool HasDriveAbsolutePath(string path)
+        {
+            // Only ordinary drive-qualified Windows filesystem paths are accepted here.
+            // UNC and device namespaces are unsupported for this recycle operation.
+            return !string.IsNullOrEmpty(path) && path.Length >= 3 &&
+                ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
+                path[1] == ':' && path[2] == Path.DirectorySeparatorChar;
         }
         static bool RecycleShell(List<string> list)
         {
