@@ -464,6 +464,13 @@ namespace Kemas
                 }
             }
         }
+        // Extract existing empty-folder predicate for isolated regression tests.
+        // RED: this deliberately preserves the previous recursive behavior.
+        internal static bool IsEmptyFolderTree(string path, Func<bool> cancel, int maxDirectories = 10000)
+        {
+            try { return !Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Any(); }
+            catch { return false; }
+        }
         public static long DirSize(string dir)
         {
             long n = 0;
@@ -1042,14 +1049,13 @@ namespace Kemas
                         {
                             DirectoryInfo di; try { di = new DirectoryInfo(s); if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden)) != 0) continue; } catch { continue; }
                             if (d == root && (di.Name == "AppData" || di.Name.StartsWith("."))) continue;
-                            bool empty; try { empty = !Directory.EnumerateFiles(s, "*", SearchOption.AllDirectories).Any(); } catch { continue; }
-                            if (empty) rows.Add(new ModRow { C0 = di.Name, C1 = di.Parent.FullName, C2 = di.CreationTime.ToString("d MMM yyyy"), Tag = s });
+                            if (FileOps.IsEmptyFolderTree(s, cancel)) rows.Add(new ModRow { C0 = di.Name, C1 = di.Parent.FullName, C2 = di.CreationTime.ToString("d MMM yyyy"), Tag = s });
                             else dirs.Push(s);
                         }
                     }
                     return rows;
                 }, Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} empty folders to the Recycle Bin?", "Pindahkan {0} folder kosong ke Tong Kitar Semula?"),
-                sel => sel.Count(r => { var p = (string)r.Tag; try { if (Directory.EnumerateFiles(p, "*", SearchOption.AllDirectories).Any()) return false; } catch { return false; } return FileOps.Recycle(new[] { p }); }));
+                sel => sel.Count(r => { var p = (string)r.Tag; return FileOps.IsEmptyFolderTree(p, () => false) && FileOps.Recycle(new[] { p }); }));
         }
 
         void ModDownloads()

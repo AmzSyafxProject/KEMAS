@@ -441,6 +441,48 @@ class T {
             nativeGroupFiles.Skip(1).All(groupFile=>!File.Exists(groupFile.FullName)),
             "S01 actual "+nativeGroupSize+"-copy group leaves exactly original bytes and no duplicate sources");
     }
+    // S01 RED: scan and pre-recycle both call the same empty-tree predicate.
+    // Untrusted/unvisited descendants must not be treated as verified empty.
+    var emptySafetyRoot=Path.Combine(root,"empty-safety");
+    Directory.CreateDirectory(emptySafetyRoot);
+    var emptyGood=Path.Combine(emptySafetyRoot,"plain");
+    var emptyNested=Path.Combine(emptyGood,"nested");
+    Directory.CreateDirectory(emptyNested);
+    var emptyNonempty=Path.Combine(emptySafetyRoot,"nonempty");
+    Directory.CreateDirectory(emptyNonempty);
+    File.WriteAllText(Path.Combine(emptyNonempty,"new.txt"),"synthetic");
+    Check(FileOps.IsEmptyFolderTree(emptyGood,()=>false), "S01 ordinary nested empty tree is eligible");
+    Check(!FileOps.IsEmptyFolderTree(emptyNonempty,()=>false) &&
+          !FileOps.IsEmptyFolderTree(Path.Combine(emptySafetyRoot,"missing"),()=>false),
+          "S01 nonempty or missing tree is never eligible");
+    Check(!FileOps.IsEmptyFolderTree(emptyGood,()=>true), "S01 cancelled empty tree cannot be verified");
+    Check(!FileOps.IsEmptyFolderTree(emptyGood,()=>false,1), "S01 empty tree exceeding directory budget cannot be verified");
+    var emptyHiddenRoot=Path.Combine(emptySafetyRoot,"hidden-parent");
+    var emptyHiddenChild=Path.Combine(emptyHiddenRoot,"protected-child");
+    Directory.CreateDirectory(emptyHiddenChild);
+    File.SetAttributes(emptyHiddenChild,File.GetAttributes(emptyHiddenChild)|FileAttributes.Hidden);
+    try {
+      Check(!FileOps.IsEmptyFolderTree(emptyHiddenRoot,()=>false), "S01 hidden descendant prevents empty tree recycle");
+    } finally { File.SetAttributes(emptyHiddenChild,File.GetAttributes(emptyHiddenChild)&~FileAttributes.Hidden); }
+    var emptyLinkContainer=Path.Combine(emptySafetyRoot,"link-parent");
+    var emptyLinkTarget=Path.Combine(emptySafetyRoot,"link-target");
+    var emptyLink=Path.Combine(emptyLinkContainer,"junction");
+    Directory.CreateDirectory(emptyLinkContainer);
+    Directory.CreateDirectory(Path.Combine(emptyLinkTarget,"nested"));
+    try {
+      using (var emptyLinkProcess=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+        "/d /c mklink /J \""+emptyLink+"\" \""+emptyLinkTarget+"\"") { UseShellExecute=false, CreateNoWindow=true })) {
+        emptyLinkProcess.WaitForExit();
+        Check(emptyLinkProcess.ExitCode==0 && Directory.Exists(emptyLink) &&
+          (File.GetAttributes(emptyLink)&FileAttributes.ReparsePoint)!=0, "S01 synthetic empty-tree junction fixture created");
+      }
+      Check(!FileOps.IsEmptyFolderTree(emptyLinkContainer,()=>false), "S01 nested junction prevents empty tree recycle");
+      Check(!FileOps.IsEmptyFolderTree(emptyLink,()=>false), "S01 junction itself never qualifies as empty tree");
+      Check(!FileOps.IsEmptyFolderTree(Path.Combine(emptyLink,"nested"),()=>false), "S01 redirected ancestor prevents empty tree recycle");
+      Check(Directory.Exists(Path.Combine(emptyLinkTarget,"nested")), "S01 synthetic empty junction target remains intact");
+    } finally {
+      if (Directory.Exists(emptyLink) && (File.GetAttributes(emptyLink)&FileAttributes.ReparsePoint)!=0) Directory.Delete(emptyLink,false);
+    }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));
