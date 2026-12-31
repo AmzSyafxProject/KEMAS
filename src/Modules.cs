@@ -133,6 +133,33 @@ namespace Kemas
             }
             catch { return false; } // Missing, unreadable, locked or ambiguous paths must not reach the shell.
         }
+        // Scan seam: explicit input allows isolated fixtures without walking personal files.
+        public static List<ModRow> FindDuplicateRows(IEnumerable<FileInfo> files, Func<bool> cancel, Func<string, string, string> translate)
+        {
+            var bySize = new Dictionary<long, List<FileInfo>>();
+            foreach (var f in files) { long len; try { len = f.Length; } catch { continue; } if (len < 1024 * 1024) continue; List<FileInfo> l; if (!bySize.TryGetValue(len, out l)) bySize[len] = l = new List<FileInfo>(); l.Add(f); }
+            var rows = new List<ModRow>(); int grp = 0;
+            using (var sha = SHA1.Create())
+                foreach (var kv in bySize.Where(k => k.Value.Count > 1).OrderByDescending(k => k.Key))
+                {
+                    if (cancel()) break;
+                    var byHash = new Dictionary<string, List<FileInfo>>();
+                    foreach (var f in kv.Value) { try { string h; using (var s = f.OpenRead()) h = Convert.ToBase64String(sha.ComputeHash(s)); List<FileInfo> l; if (!byHash.TryGetValue(h, out l)) byHash[h] = l = new List<FileInfo>(); l.Add(f); } catch { } }
+                    foreach (var g in byHash.Values.Where(v => v.Count > 1))
+                    {
+                        grp++; int i = 0;
+                        var ordered = g.OrderBy(x => x.LastWriteTime).ThenBy(x => x.FullName, StringComparer.OrdinalIgnoreCase).ToList();
+                        var retainedPath = ordered[0].FullName;
+                        foreach (var f in ordered)
+                        {
+                            bool retained = i++ == 0;
+                            rows.Add(new ModRow { C0 = f.Name, C1 = f.DirectoryName, C2 = Fmt.Size(kv.Key), C3 = "#" + grp, C4 = retained ? translate("Original (oldest)", "Asal (tertua)") : translate("Duplicate", "Pendua"), IsRetainedCopy = retained, DuplicateRetainedPath = retainedPath, Num = kv.Key, Tag = f.FullName });
+                        }
+                    }
+                    if (grp > 400) break;
+                }
+            return rows;
+        }
         static readonly string[] SkipDirs = { "AppData", "OneDrive - ", "$Recycle.Bin" };
         /// Walks the user profile (not AppData), skipping links and unreadable folders.
         public static IEnumerable<FileInfo> UserFiles(Func<bool> cancel)
@@ -709,32 +736,7 @@ namespace Kemas
             FileTable("Dupes", Tx("Identical files (same size and same content hash). The oldest copy in each group is protected and cannot be selected. Removed copies go to the Recycle Bin.", "Fail serupa (saiz dan hash kandungan sama). Salinan tertua setiap kumpulan dilindungi dan tidak boleh dipilih. Salinan dibuang ke Tong Kitar Semula."),
                 Tx("Comparing files...", "Membandingkan fail..."),
                 new[] { Tx("Name", "Nama") + "|3", Tx("Folder", "Folder") + "|4", Tx("Size", "Saiz"), Tx("Group", "Kumpulan"), "!" + Tx("Copy", "Salinan") },
-                cancel =>
-                {
-                    var bySize = new Dictionary<long, List<FileInfo>>();
-                    foreach (var f in FileOps.UserFiles(cancel)) { long len; try { len = f.Length; } catch { continue; } if (len < 1024 * 1024) continue; List<FileInfo> l; if (!bySize.TryGetValue(len, out l)) bySize[len] = l = new List<FileInfo>(); l.Add(f); }
-                    var rows = new List<ModRow>(); int grp = 0;
-                    using (var sha = SHA1.Create())
-                        foreach (var kv in bySize.Where(k => k.Value.Count > 1).OrderByDescending(k => k.Key))
-                        {
-                            if (cancel()) break;
-                            var byHash = new Dictionary<string, List<FileInfo>>();
-                            foreach (var f in kv.Value) { try { string h; using (var s = f.OpenRead()) h = Convert.ToBase64String(sha.ComputeHash(s)); List<FileInfo> l; if (!byHash.TryGetValue(h, out l)) byHash[h] = l = new List<FileInfo>(); l.Add(f); } catch { } }
-                            foreach (var g in byHash.Values.Where(v => v.Count > 1))
-                            {
-                                grp++; int i = 0;
-                                var ordered = g.OrderBy(x => x.LastWriteTime).ThenBy(x => x.FullName, StringComparer.OrdinalIgnoreCase).ToList();
-                                var retainedPath = ordered[0].FullName;
-                                foreach (var f in ordered)
-                                {
-                                    bool retained = i++ == 0;
-                                    rows.Add(new ModRow { C0 = f.Name, C1 = f.DirectoryName, C2 = Fmt.Size(kv.Key), C3 = "#" + grp, C4 = retained ? Tx("Original (oldest)", "Asal (tertua)") : Tx("Duplicate", "Pendua"), IsRetainedCopy = retained, DuplicateRetainedPath = retainedPath, Num = kv.Key, Tag = f.FullName });
-                                }
-                            }
-                            if (grp > 400) break;
-                        }
-                    return rows;
-                }, Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} duplicate files ({1}) to the Recycle Bin?", "Pindahkan {0} fail pendua ({1}) ke Tong Kitar Semula?"),
+                cancel => FileOps.FindDuplicateRows(FileOps.UserFiles(cancel), cancel, Tx), Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} duplicate files ({1}) to the Recycle Bin?", "Pindahkan {0} fail pendua ({1}) ke Tong Kitar Semula?"),
                 sel => sel.Count(r => FileOps.RecycleDuplicate(r, FileOps.Recycle)));
         }
 

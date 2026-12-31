@@ -129,6 +129,44 @@ class T {
       Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
             "S01 unreadable locked retained file skips recycle");
     }
+    // --- S01: compare against the actual scan snapshot, not just the two current paths.
+    var snapshotRoot=Path.Combine(root,"duplicate-snapshot"); Directory.CreateDirectory(snapshotRoot);
+    var snapshotOriginal=Path.Combine(snapshotRoot,"oldest.bin");
+    var snapshotCopy=Path.Combine(snapshotRoot,"copy.bin");
+    var snapshotParked=Path.Combine(snapshotRoot,"parked.bin");
+    var snapshotReplacement=Path.Combine(snapshotRoot,"new.bin");
+    var snapshotBytes=new byte[1024*1024]; snapshotBytes[0]=42;
+    File.WriteAllBytes(snapshotOriginal,snapshotBytes); File.WriteAllBytes(snapshotCopy,snapshotBytes);
+    File.SetLastWriteTimeUtc(snapshotOriginal,DateTime.UtcNow.AddDays(-2));
+    File.SetLastWriteTimeUtc(snapshotCopy,DateTime.UtcNow.AddDays(-1));
+    Func<List<ModRow>> scanSynthetic=()=>FileOps.FindDuplicateRows(new[]{new FileInfo(snapshotOriginal),new FileInfo(snapshotCopy)},()=>false,(en,ms)=>en);
+    var snapshotRows=scanSynthetic();
+    var snapshotRow=snapshotRows.FirstOrDefault(r=>!r.IsRetainedCopy);
+    Check(snapshotRows.Count==2 && snapshotRows.Count(r=>r.IsRetainedCopy)==1 && snapshotRow!=null &&
+          snapshotRow.DuplicateRetainedPath==snapshotOriginal && (string)snapshotRow.Tag==snapshotCopy,
+          "S01 real scan assigns retained path in synthetic two-copy group");
+    if (snapshotRow!=null) snapshotRow.Sel=true;
+    recycleCalls=0;
+    Check(FileOps.RecycleDuplicate(snapshotRow,shellBoundary) && recycleCalls==1 && requestedPaths.SequenceEqual(new[]{snapshotCopy}),
+          "S01 unchanged scanned pair reaches recycle boundary");
+    // Create the new identity while the old file still exists (avoid possible ID reuse).
+    File.WriteAllBytes(snapshotReplacement,snapshotBytes);
+    File.Move(snapshotCopy,snapshotParked); File.Move(snapshotReplacement,snapshotCopy); recycleCalls=0;
+    Check(!FileOps.RecycleDuplicate(snapshotRow,shellBoundary) && recycleCalls==0,
+          "S01 identical-byte replacement candidate after scan skips recycle");
+    File.Delete(snapshotCopy); File.Move(snapshotParked,snapshotCopy);
+    snapshotRow=scanSynthetic().FirstOrDefault(r=>!r.IsRetainedCopy);
+    if (snapshotRow!=null) snapshotRow.Sel=true;
+    File.WriteAllBytes(snapshotReplacement,snapshotBytes);
+    File.Move(snapshotOriginal,snapshotParked); File.Move(snapshotReplacement,snapshotOriginal); recycleCalls=0;
+    Check(!FileOps.RecycleDuplicate(snapshotRow,shellBoundary) && recycleCalls==0,
+          "S01 identical-byte replacement retained original after scan skips recycle");
+    File.Delete(snapshotOriginal); File.Move(snapshotParked,snapshotOriginal);
+    snapshotRow=scanSynthetic().FirstOrDefault(r=>!r.IsRetainedCopy);
+    if (snapshotRow!=null) snapshotRow.Sel=true;
+    snapshotBytes[0]=43; File.WriteAllBytes(snapshotOriginal,snapshotBytes); File.WriteAllBytes(snapshotCopy,snapshotBytes); recycleCalls=0;
+    Check(!FileOps.RecycleDuplicate(snapshotRow,shellBoundary) && recycleCalls==0,
+          "S01 equal-size matching contents changed on both paths after scan skips recycle");
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));
