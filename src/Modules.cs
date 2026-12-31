@@ -835,7 +835,7 @@ namespace Kemas
             internal string Path;
             internal DuplicateFileIdentity Id;
             internal bool Directory;
-            internal long Bytes, Written;
+            internal long Bytes, Written, Changed;
         }
         [StructLayout(LayoutKind.Sequential)]
         struct CacheHandleInfo
@@ -893,6 +893,19 @@ namespace Kemas
             CacheItem ignored;
             return expected != null && AccessDirectItem(expected.Path, expected, out ignored);
         }
+        // FILE_BASIC_INFO includes metadata change time as well as last write
+        // time. A normal timestamp restoration must not mask a changed file.
+        // This is still filesystem metadata, not a content hash.
+        [StructLayout(LayoutKind.Sequential)]
+        struct DirectBasicInfo
+        {
+            internal long Created, Accessed, Written, Changed;
+            internal uint Attributes;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool GetFileInformationByHandleEx(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int infoClass,
+            out DirectBasicInfo info, uint size);
         static bool AccessDirectItem(string path, CacheItem expected, out CacheItem item)
         {
             item = null;
@@ -920,10 +933,14 @@ namespace Kemas
                     expected == null ? 0x7u : 0u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
                 {
                     CacheHandleInfo info;
-                    if (!ReadCacheHandle(handle, path, out item, out info) || item.Directory) return false;
+                    DirectBasicInfo basic;
+                    if (!ReadCacheHandle(handle, path, out item, out info) || item.Directory ||
+                        !GetFileInformationByHandleEx(handle, 0 /* FileBasicInfo */, out basic, (uint)Marshal.SizeOf(typeof(DirectBasicInfo))) ||
+                        basic.Changed <= 0 || basic.Written != item.Written) return false;
+                    item.Changed = basic.Changed;
                     if (expected == null) return true;
                     if (!SameDuplicateIdentity(expected.Id, item.Id) || expected.Bytes != item.Bytes ||
-                        expected.Written != item.Written || info.Links != 1 ||
+                        expected.Written != item.Written || expected.Changed != item.Changed || info.Links != 1 ||
                         (info.Attributes & (uint)FileAttributes.ReadOnly) != 0) return false;
                     byte delete = 1;
                     return SetFileInformationByHandle(handle, 4 /* FileDispositionInfo */, ref delete, 1u);
