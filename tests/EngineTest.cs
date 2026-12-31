@@ -141,8 +141,8 @@ class T {
     File.SetLastWriteTimeUtc(snapshotCopy,DateTime.UtcNow.AddDays(-1));
     Func<List<ModRow>> scanSynthetic=()=>FileOps.FindDuplicateRows(new[]{new FileInfo(snapshotOriginal),new FileInfo(snapshotCopy)},()=>false,(en,ms)=>en);
     var snapshotRows=scanSynthetic();
-    var snapshotRow=snapshotRows.FirstOrDefault(r=>!r.IsRetainedCopy);
-    Check(snapshotRows.Count==2 && snapshotRows.Count(r=>r.IsRetainedCopy)==1 && snapshotRow!=null &&
+    var snapshotRow=snapshotRows.FirstOrDefault(snapshotItem=>!snapshotItem.IsRetainedCopy);
+    Check(snapshotRows.Count==2 && snapshotRows.Count(snapshotItem=>snapshotItem.IsRetainedCopy)==1 && snapshotRow!=null &&
           snapshotRow.DuplicateRetainedPath==snapshotOriginal && (string)snapshotRow.Tag==snapshotCopy,
           "S01 real scan assigns retained path in synthetic two-copy group");
     if (snapshotRow!=null) snapshotRow.Sel=true;
@@ -155,14 +155,14 @@ class T {
     Check(!FileOps.RecycleDuplicate(snapshotRow,shellBoundary) && recycleCalls==0,
           "S01 identical-byte replacement candidate after scan skips recycle");
     File.Delete(snapshotCopy); File.Move(snapshotParked,snapshotCopy);
-    snapshotRow=scanSynthetic().FirstOrDefault(r=>!r.IsRetainedCopy);
+    snapshotRow=scanSynthetic().FirstOrDefault(snapshotItem=>!snapshotItem.IsRetainedCopy);
     if (snapshotRow!=null) snapshotRow.Sel=true;
     File.WriteAllBytes(snapshotReplacement,snapshotBytes);
     File.Move(snapshotOriginal,snapshotParked); File.Move(snapshotReplacement,snapshotOriginal); recycleCalls=0;
     Check(!FileOps.RecycleDuplicate(snapshotRow,shellBoundary) && recycleCalls==0,
           "S01 identical-byte replacement retained original after scan skips recycle");
     File.Delete(snapshotOriginal); File.Move(snapshotParked,snapshotOriginal);
-    snapshotRow=scanSynthetic().FirstOrDefault(r=>!r.IsRetainedCopy);
+    snapshotRow=scanSynthetic().FirstOrDefault(snapshotItem=>!snapshotItem.IsRetainedCopy);
     if (snapshotRow!=null) snapshotRow.Sel=true;
     snapshotBytes[0]=43; File.WriteAllBytes(snapshotOriginal,snapshotBytes); File.WriteAllBytes(snapshotCopy,snapshotBytes); recycleCalls=0;
     Check(!FileOps.RecycleDuplicate(snapshotRow,shellBoundary) && recycleCalls==0,
