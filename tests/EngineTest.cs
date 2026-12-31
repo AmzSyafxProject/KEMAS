@@ -923,13 +923,18 @@ class T {
     File.WriteAllText(directTimestamp,"before");
     File.SetLastWriteTimeUtc(directTimestamp,new DateTime(2024,1,2,3,4,5,DateTimeKind.Utc));
     var originalWrite=File.GetLastWriteTimeUtc(directTimestamp);
+    FileOps.CacheItem directTimeBefore, directTimeAfter=null;
+    bool initialMetadata=FileOps.TryReadDirectItem(directTimestamp,out directTimeBefore);
     bool restoredTimestamp=false;
     var restoredTimeResult=new Cleaner().Clean(new CleanTarget { Key="fixture", Files=()=>new[]{new FileInfo(directTimestamp)},
       Before=()=> {
         File.WriteAllText(directTimestamp,"newest");
         File.SetLastWriteTimeUtc(directTimestamp,originalWrite);
         restoredTimestamp=File.GetLastWriteTimeUtc(directTimestamp)==originalWrite && new FileInfo(directTimestamp).Length==6;
+        bool changedMetadata=FileOps.TryReadDirectItem(directTimestamp,out directTimeAfter);
+        Console.WriteLine("K-04 synthetic metadata: captured="+initialMetadata+", after="+changedMetadata+", same changed="+(initialMetadata&&changedMetadata&&directTimeBefore.Changed==directTimeAfter.Changed)+", same written="+(initialMetadata&&changedMetadata&&directTimeBefore.Written==directTimeAfter.Written));
       } });
+    Console.WriteLine("K-04 synthetic restored-time result: state="+restoredTimeResult.State+", bytes="+restoredTimeResult.Freed+", exists="+File.Exists(directTimestamp));
     Check(restoredTimestamp,"K-04 changed direct file fixture has original length and last-write timestamp");
     Check(restoredTimeResult.State==ItemState.Partial && restoredTimeResult.Freed==0 &&
       File.Exists(directTimestamp) && File.ReadAllText(directTimestamp)=="newest",
