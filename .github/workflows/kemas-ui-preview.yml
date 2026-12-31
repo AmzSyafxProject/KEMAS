@@ -222,6 +222,65 @@ jobs:
                       png.Frames.Add(BitmapFrame.Create(bitmap));
                       using (var stream = File.Create(Path.Combine("output", (store ? "KEMAS-Store-" : "KEMAS-") + name + "-" + width + "-" + mode + ".png"))) png.Save(stream);
                     }
+                    // Drive the actual scan/Stop path with synthetic providers only.
+                    var scanTargets = (System.Collections.Generic.List<CleanTarget>)typeof(MainWin).GetField("targets", flags).GetValue(main);
+                    var scanStart = typeof(MainWin).GetMethod("StartScan", flags);
+                    var scanBusy = typeof(MainWin).GetField("busy", flags);
+                    var scanState = typeof(MainWin).GetField("homeScanState", flags);
+                    var scanKnown = typeof(MainWin).GetField("scanned", flags);
+                    var scanTotal = typeof(MainWin).GetField("junkTotal", flags);
+                    var scanErrors = new System.Collections.Generic.List<string>();
+                    byte[] priorCache = File.Exists(ScanCache.FilePath) ? File.ReadAllBytes(ScanCache.FilePath) : null;
+                    try {
+                      var old = new ScanCache { At = DateTime.Now.AddMinutes(-5).ToString("o") };
+                      foreach (var target in scanTargets) { old.Keys.Add(target.Key); old.Sizes.Add(4096); }
+                      old.Save();
+                      if (!(bool)typeof(MainWin).GetMethod("ApplyScanCache", flags).Invoke(main,null)) throw new InvalidOperationException("K-31 synthetic prior snapshot did not apply.");
+                      byte[] oldBytes = File.ReadAllBytes(ScanCache.FilePath);
+                      var entered = new System.Threading.ManualResetEventSlim(false);
+                      var release = new System.Threading.ManualResetEventSlim(false);
+                      foreach (var target in scanTargets) {
+                        target.Folders = null; target.Files = null;
+                        target.CustomSize = () => { entered.Set(); if (!release.Wait(15000)) throw new TimeoutException("K-31 synthetic provider gate"); return 777; };
+                      }
+                      scanStart.Invoke(main,new object[] { true });
+                      try {
+                        if (!entered.Wait(10000)) throw new InvalidOperationException("K-31 no live synthetic measurement started.");
+                        ((Button)w.FindName("BtnStop")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                      } finally { release.Set(); }
+                      var deadline = DateTime.UtcNow.AddSeconds(20);
+                      while ((bool)scanBusy.GetValue(main) && DateTime.UtcNow < deadline) {
+                        w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(() => { }));
+                        System.Threading.Thread.Sleep(5);
+                      }
+                      if ((bool)scanBusy.GetValue(main)) throw new InvalidOperationException("K-31 live scan did not finish.");
+                      if ((int)scanState.GetValue(main)!=3 || (bool)scanKnown.GetValue(main) ||
+                          (long)scanTotal.GetValue(main)>=0 || ((TextBlock)w.FindName("JunkText")).Text!="-")
+                        scanErrors.Add("cancelled scan retained a known total");
+                      if (System.Linq.Enumerable.Any(scanTargets,t=>t.Size!=0))
+                        scanErrors.Add("cancelled scan retained stale or interrupted measurements");
+                      var details=(System.Collections.Generic.List<Tuple<string,string,string>>)typeof(MainWin).GetField("engDetails",flags).GetValue(main);
+                      if (details.Count!=scanTargets.Count || System.Linq.Enumerable.Any(details,d=>d.Item3!="skip"))
+                        scanErrors.Add("interrupted category counted as measured");
+                      if (!System.Linq.Enumerable.SequenceEqual(oldBytes,File.ReadAllBytes(ScanCache.FilePath)))
+                        scanErrors.Add("cancelled scan overwrote completed cache");
+                      entered.Dispose(); release.Dispose();
+                      foreach (var target in scanTargets) target.CustomSize=()=>123;
+                      scanStart.Invoke(main,new object[] { false });
+                      deadline=DateTime.UtcNow.AddSeconds(20);
+                      while ((bool)scanBusy.GetValue(main) && DateTime.UtcNow<deadline) {
+                        w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
+                        System.Threading.Thread.Sleep(5);
+                      }
+                      if ((bool)scanBusy.GetValue(main) || (int)scanState.GetValue(main)!=2 || !(bool)scanKnown.GetValue(main) ||
+                        (long)scanTotal.GetValue(main)!=123L*scanTargets.Count || System.Linq.Enumerable.SequenceEqual(oldBytes,File.ReadAllBytes(ScanCache.FilePath)))
+                        throw new InvalidOperationException("K-31 complete synthetic scan control failed.");
+                      Console.WriteLine("PASS K-31 fresh complete synthetic scan replaces snapshot.");
+                      if (scanErrors.Count>0) throw new InvalidOperationException("K-31 live cancellation: "+string.Join("; ",scanErrors));
+                      Console.WriteLine("PASS K-31 live Stop rejects interrupted measurements and keeps completed cache unchanged.");
+                    } finally {
+                      if (priorCache==null) File.Delete(ScanCache.FilePath); else File.WriteAllBytes(ScanCache.FilePath,priorCache);
+                    }
                   }
                 } catch (Exception e) { Console.Error.WriteLine(e); Environment.Exit(1); }
                 Environment.Exit(0);
