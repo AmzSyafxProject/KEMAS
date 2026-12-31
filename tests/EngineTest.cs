@@ -215,6 +215,21 @@ class T {
       Check(!FileOps.RecycleWithShell(new[]{rootRelative},nativeBoundary) && nativeCalls==0,
             "S01 root-relative recycle source must not reach native shell");
     } finally { Environment.CurrentDirectory=previousDirectory; }
+    // S01: the real request adapter must demand recycle-only and never
+    // auto-confirm permanent deletion. Model the native contract without
+    // invoking destructive Windows operations on the RED run.
+    int policyCalls=0;
+    Check(FileOps.RecycleWithNative(new[]{recyclePresent},(nativeItems,nativeFlags)=>{
+      policyCalls++;
+      return nativeItems.SequenceEqual(new[]{recyclePresent}) && (nativeFlags & 0x00080000u)!=0;
+    }) && policyCalls==1, "S01 native request requires explicit recycle-only operation");
+    Check(FileOps.RecycleWithNative(new[]{recyclePresent},(nativeItems,nativeFlags)=>(nativeFlags & 0x10u)==0),
+          "S01 native request never auto-confirms shell deletion prompts");
+    Check(FileOps.RecycleWithNative(new[]{recyclePresent},(nativeItems,nativeFlags)=>(nativeFlags & 0x2000u)!=0),
+          "S01 native request excludes connected items not explicitly selected");
+    policyCalls=0;
+    Check(!FileOps.RecycleWithNative(new[]{recyclePresent},(nativeItems,nativeFlags)=>{policyCalls++;return false;}) &&
+          policyCalls==1 && File.Exists(recyclePresent), "S01 refused recycle has no permanent-delete fallback");
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));

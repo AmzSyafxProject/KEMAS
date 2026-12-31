@@ -65,7 +65,13 @@ namespace Kemas
         /// Moves files or folders to the Recycle Bin (can be restored from there).
         public static bool Recycle(IEnumerable<string> paths)
         {
-            return RecycleWithShell(paths, RecycleShell);
+            return RecycleWithNative(paths, RecycleShell);
+        }
+        // The native adapter consumes the exact operation flags and validated request.
+        internal static bool RecycleWithNative(IEnumerable<string> paths, Func<List<string>, uint, bool> native)
+        {
+            if (native == null) return false;
+            return RecycleWithShell(paths, list => native(list, 0x40 | 0x10 | 0x4 | 0x400));
         }
         // Keep request validation testable without invoking destructive native operations.
         internal static bool RecycleWithShell(IEnumerable<string> paths, Func<List<string>, bool> shell)
@@ -85,9 +91,9 @@ namespace Kemas
                 ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
                 path[1] == ':' && path[2] == Path.DirectorySeparatorChar;
         }
-        static bool RecycleShell(List<string> list)
+        static bool RecycleShell(List<string> list, uint flags)
         {
-            var op = new SHFILEOPSTRUCT { wFunc = 3, pFrom = string.Join("\0", list) + "\0\0", fFlags = 0x40 | 0x10 | 0x4 | 0x400 };
+            var op = new SHFILEOPSTRUCT { wFunc = 3, pFrom = string.Join("\0", list) + "\0\0", fFlags = (ushort)flags };
             try { return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted; } catch { return false; }
         }
         // Do not open files through redirected ancestors, including the leaf.
