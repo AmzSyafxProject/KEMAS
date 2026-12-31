@@ -70,8 +70,10 @@ namespace Kemas
         // Keep request validation testable without invoking destructive native operations.
         internal static bool RecycleWithShell(IEnumerable<string> paths, Func<List<string>, bool> shell)
         {
-            var list = paths.Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
-            if (list.Count == 0) return true;
+            if (paths == null || shell == null) return false;
+            var list = paths.ToList();
+            // A missing source is a skipped request, not a successful (partial) recycle.
+            if (list.Count == 0 || list.Any(p => !File.Exists(p) && !Directory.Exists(p))) return false;
             return shell(list);
         }
         static bool RecycleShell(List<string> list)
