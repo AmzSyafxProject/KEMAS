@@ -464,11 +464,52 @@ namespace Kemas
                 }
             }
         }
-        // Extract existing empty-folder predicate for isolated regression tests.
-        // RED: this deliberately preserves the previous recursive behavior.
+        // A directory tree is eligible only if every inspected entry is a
+        // normal directory. Unknown, hidden, system or redirected entries
+        // are not evidence that a tree is empty.
+        const FileAttributes UnsafeEmptyDirectory = FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden;
+        static bool PlainEmptyDirectory(string path)
+        {
+            // Walk ancestors from the drive root down, so a redirected
+            // ancestor is rejected before querying the child path.
+            var dir = new DirectoryInfo(path);
+            if (dir.Parent == null) return false;
+            var ancestors = new Stack<string>();
+            for (var parent = dir.Parent; parent != null; parent = parent.Parent) ancestors.Push(parent.FullName);
+            while (ancestors.Count != 0)
+            {
+                var parentAttrs = File.GetAttributes(ancestors.Pop());
+                if ((parentAttrs & FileAttributes.Directory) == 0 || (parentAttrs & FileAttributes.ReparsePoint) != 0) return false;
+            }
+            var attrs = File.GetAttributes(dir.FullName);
+            return (attrs & FileAttributes.Directory) != 0 && (attrs & UnsafeEmptyDirectory) == 0;
+        }
         internal static bool IsEmptyFolderTree(string path, Func<bool> cancel, int maxDirectories = 10000)
         {
-            try { return !Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories).Any(); }
+            if (!HasDriveAbsolutePath(path) || cancel == null || maxDirectories < 1) return false;
+            try
+            {
+                var pending = new Stack<string>();
+                pending.Push(Path.GetFullPath(path));
+                int scheduled = 1;
+                while (pending.Count != 0)
+                {
+                    if (cancel()) return false;
+                    var current = pending.Pop();
+                    if (!PlainEmptyDirectory(current)) return false;
+                    // Top-directory-only enumeration, never recursive walking.
+                    foreach (var entry in Directory.EnumerateFileSystemEntries(current))
+                    {
+                        if (cancel()) return false;
+                        var attrs = File.GetAttributes(entry);
+                        if ((attrs & FileAttributes.Directory) == 0 || (attrs & UnsafeEmptyDirectory) != 0 ||
+                            scheduled >= maxDirectories) return false;
+                        pending.Push(entry);
+                        scheduled++;
+                    }
+                }
+                return !cancel();
+            }
             catch { return false; }
         }
         public static long DirSize(string dir)
