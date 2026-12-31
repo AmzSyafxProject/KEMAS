@@ -320,7 +320,7 @@ class T {
     File.SetLastWriteTimeUtc(raceCandidate,DateTime.UtcNow.AddDays(-1));
     var raceRow=scannedAction(raceOriginal,raceCandidate);
     bool raceAttempted=false,raceParkedCandidate=false,raceSwapped=false;
-    var raceRecycleResult=FileOps.RecycleDuplicate(raceRow,racePaths=>FileOps.Recycle(racePaths,message=>{
+    var raceRecycleResult=FileOps.RecycleDuplicateNative(raceRow,message=>{
       Console.WriteLine("INFO native duplicate race "+message);
       if (raceAttempted || !message.StartsWith("SetOperationFlags hr=0x",StringComparison.Ordinal)) return;
       raceAttempted=true;
@@ -334,7 +334,7 @@ class T {
       } catch (UnauthorizedAccessException ex) {
         Console.WriteLine("INFO native duplicate race rename hr=0x"+ex.HResult.ToString("X8"));
       }
-    }));
+    });
     Console.WriteLine("INFO native duplicate race attempted="+raceAttempted+", parked="+raceParkedCandidate+
       ", substituted="+raceSwapped+", result="+raceRecycleResult+", selected exists="+File.Exists(raceCandidate));
     Check(raceAttempted && (!raceParkedCandidate || raceSwapped),
@@ -366,8 +366,8 @@ class T {
             nativeGroupRows.Count(groupItem=>groupItem.IsRetainedCopy && (string)groupItem.Tag==expectedOriginal && !groupItem.Sel)==1 &&
             nativeGroupRows.Count(groupItem=>groupItem.Sel)==nativeGroupSize-1,
             "S01 actual scanned "+nativeGroupSize+"-copy group retains original during bulk request");
-      int nativeGroupRecycled=nativeGroupRows.Count(groupItem=>FileOps.RecycleDuplicate(groupItem,
-            groupPaths=>FileOps.Recycle(groupPaths,groupMessage=>Console.WriteLine("INFO native duplicate group "+groupMessage))));
+      int nativeGroupRecycled=nativeGroupRows.Count(groupItem=>FileOps.RecycleDuplicateNative(groupItem,
+            groupMessage=>Console.WriteLine("INFO native duplicate group "+groupMessage)));
       Check(nativeGroupRecycled==nativeGroupSize-1,
             "S01 actual native action recycles only eligible "+nativeGroupSize+"-copy group members");
       Check(File.Exists(expectedOriginal) && File.ReadAllBytes(expectedOriginal).SequenceEqual(sameBytes) &&

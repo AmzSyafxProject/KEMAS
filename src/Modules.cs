@@ -125,6 +125,7 @@ namespace Kemas
             internal int Recycled;
             internal bool Failed;
             internal Action<string> Diagnostic;
+            internal Func<bool> ValidateBeforeDelete;
             internal bool CaptureCreated;
             internal IntPtr CreatedItem;
             public int StartOperations() { return 0; }
@@ -140,6 +141,12 @@ namespace Kemas
                 Diagnostic?.Invoke("PreDeleteItem flags=0x" + flags.ToString("X8") + ", item=" + (item != IntPtr.Zero));
                 // TSF_DELETE_RECYCLE_IF_POSSIBLE is required in addition to FOFX_RECYCLEONDELETE.
                 if ((flags & 0x80u) == 0 || item == IntPtr.Zero) { Failed = true; return AbortRecycle; }
+                if (ValidateBeforeDelete != null && !ValidateBeforeDelete())
+                {
+                    Diagnostic?.Invoke("PreDeleteItem rejected changed duplicate identity");
+                    Failed = true;
+                    return AbortRecycle;
+                }
                 return 0;
             }
             public int PostDeleteItem(uint flags, IntPtr item, int result, IntPtr created)
@@ -181,7 +188,11 @@ namespace Kemas
         // after the full native recycle operation has succeeded.
         internal static bool Recycle(IEnumerable<string> paths, Action<string> diagnostic, Action<IntPtr> receipt)
         {
-            return RecycleWithNative(paths, (list, flags) => RecycleShell(list, flags, diagnostic, receipt));
+            return RecycleGuarded(paths, diagnostic, receipt, null);
+        }
+        static bool RecycleGuarded(IEnumerable<string> paths, Action<string> diagnostic, Action<IntPtr> receipt, Func<string, bool> validate)
+        {
+            return RecycleWithNative(paths, (list, flags) => RecycleShell(list, flags, diagnostic, receipt, validate));
         }
         // The native adapter consumes the exact operation flags and validated request.
         internal static bool RecycleWithNative(IEnumerable<string> paths, Func<List<string>, uint, bool> native)
@@ -207,15 +218,15 @@ namespace Kemas
                 ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
                 path[1] == ':' && path[2] == Path.DirectorySeparatorChar;
         }
-        static bool RecycleShell(List<string> list, uint flags, Action<string> diagnostic, Action<IntPtr> receipt)
+        static bool RecycleShell(List<string> list, uint flags, Action<string> diagnostic, Action<IntPtr> receipt, Func<string, bool> validate)
         {
             try
             {
                 // The file table runs on a worker; create the COM operation on an STA.
                 if (System.Threading.Thread.CurrentThread.GetApartmentState() == System.Threading.ApartmentState.STA)
-                    return RecycleOnSta(list, flags, diagnostic, receipt);
+                    return RecycleOnSta(list, flags, diagnostic, receipt, validate);
                 bool result = false;
-                var thread = new System.Threading.Thread(() => { try { result = RecycleOnSta(list, flags, diagnostic, receipt); } catch { result = false; } });
+                var thread = new System.Threading.Thread(() => { try { result = RecycleOnSta(list, flags, diagnostic, receipt, validate); } catch { result = false; } });
                 thread.SetApartmentState(System.Threading.ApartmentState.STA);
                 thread.Start(); thread.Join();
                 return result;
@@ -223,7 +234,7 @@ namespace Kemas
             catch { return false; }
         }
 
-        static bool RecycleOnSta(List<string> list, uint flags, Action<string> diagnostic, Action<IntPtr> receipt)
+        static bool RecycleOnSta(List<string> list, uint flags, Action<string> diagnostic, Action<IntPtr> receipt, Func<string, bool> validate)
         {
             IRecycleFileOperation operation = null;
             var items = new List<IntPtr>();
@@ -236,6 +247,11 @@ namespace Kemas
                 if (flagStatus != 0) return false;
                 foreach (var path in list)
                 {
+                    if (validate != null && !validate(path))
+                    {
+                        diagnostic?.Invoke("Native duplicate identity changed before Shell item resolution");
+                        return false;
+                    }
                     var iid = ShellItemGuid;
                     IntPtr item;
                     int itemStatus = SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out item);
@@ -246,7 +262,8 @@ namespace Kemas
                         return false;
                     }
                     items.Add(item);
-                    var sink = new RecycleProgressSink { Diagnostic = diagnostic, CaptureCreated = receipt != null };
+                    var sink = new RecycleProgressSink { Diagnostic = diagnostic, CaptureCreated = receipt != null,
+                        ValidateBeforeDelete = validate == null ? (Func<bool>)null : () => validate(path) };
                     sinks.Add(sink);
                     int queued = operation.DeleteItem(item, sink);
                     diagnostic?.Invoke("DeleteItem queue hr=0x" + queued.ToString("X8"));
@@ -310,7 +327,32 @@ namespace Kemas
         }
         // Duplicate action: compare actual bytes, not only the scan-time size or hash.
         // Keep the retained file open without write/delete sharing while recycling the candidate.
-        public static bool RecycleDuplicate(ModRow row, Func<IEnumerable<string>, bool> recycle)
+        // Production actions carry the verified identities into the Shell adapter.
+        internal static bool RecycleDuplicateNative(ModRow row, Action<string> diagnostic = null)
+        {
+            return RecycleDuplicateCore(row, (paths, validate) => RecycleGuarded(paths, diagnostic, null, validate));
+        }
+        // Substitute only the final boundary for non-destructive engine tests.
+        internal static bool RecycleDuplicate(ModRow row, Func<IEnumerable<string>, bool> recycle)
+        {
+            if (recycle == null) return false;
+            return RecycleDuplicateCore(row, (paths, validate) => recycle(paths));
+        }
+        static bool DuplicatePathStillMatches(string path, DuplicateFileIdentity expected, long size)
+        {
+            try
+            {
+                if (!PlainDuplicatePath(path)) return false;
+                using (var current = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                {
+                    DuplicateFileIdentity identity;
+                    return TryDuplicateIdentity(current, out identity) && SameDuplicateIdentity(identity, expected) &&
+                        current.Length == size && PlainDuplicatePath(path);
+                }
+            }
+            catch { return false; }
+        }
+        static bool RecycleDuplicateCore(ModRow row, Func<IEnumerable<string>, Func<string, bool>, bool> recycle)
         {
             if (row == null || !row.CanSelect || !row.Sel || recycle == null || row.Num <= 0 || string.IsNullOrEmpty(row.DuplicateDigest)) return false;
             try
@@ -344,7 +386,15 @@ namespace Kemas
                     sha.TransformFinalBlock(new byte[0], 0, 0);
                     if (!StringComparer.Ordinal.Equals(Convert.ToBase64String(sha.Hash), row.DuplicateDigest)) return false;
                     if (candidate.ReadByte() != -1 || !PlainDuplicatePath(selectedPath) || !PlainDuplicatePath(retainedPath)) return false;
-                    return recycle(new[] { selectedPath });
+                    // Re-open the path at each Shell handoff, while the originally
+                    // verified handles remain open. This rejects substitution before
+                    // path resolution and in PreDeleteItem; it does not make the
+                    // subsequent Windows path-based move atomic against external changes.
+                    long verifiedSize = row.Num;
+                    return recycle(new[] { selectedPath }, path =>
+                        StringComparer.OrdinalIgnoreCase.Equals(path, selectedPath) &&
+                        DuplicatePathStillMatches(retainedPath, originalId, verifiedSize) &&
+                        DuplicatePathStillMatches(selectedPath, candidateId, verifiedSize));
                 }
             }
             catch { return false; } // Missing, unreadable, locked or ambiguous paths must not reach the shell.
@@ -971,7 +1021,7 @@ namespace Kemas
                 Tx("Comparing files...", "Membandingkan fail..."),
                 new[] { Tx("Name", "Nama") + "|3", Tx("Folder", "Folder") + "|4", Tx("Size", "Saiz"), Tx("Group", "Kumpulan"), "!" + Tx("Copy", "Salinan") },
                 cancel => FileOps.FindDuplicateRows(FileOps.UserFiles(cancel), cancel, Tx), Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} duplicate files ({1}) to the Recycle Bin?", "Pindahkan {0} fail pendua ({1}) ke Tong Kitar Semula?"),
-                sel => sel.Count(r => FileOps.RecycleDuplicate(r, FileOps.Recycle)));
+                sel => sel.Count(r => FileOps.RecycleDuplicateNative(r)));
         }
 
         void ModEmpty()
