@@ -80,12 +80,12 @@ namespace Kemas
             E<Expander>("CleanAdvanced").IsExpanded = targets.Any(t => OptionalClean(t) && targetChecks[t.Key].IsChecked == true);
         }
 
-        void SetTargetSize(CleanTarget t)
+        void SetTargetSize(CleanTarget t, bool measuredNow = false)
         {
             var l = targetSizes[t.Key];
             if (t.IsDns) l.Text = L.T("refresh_word");
             else if (t.MeasureByDrive) l.Text = L.T("varies_word");
-            else if (!scanned) l.Text = "-";
+            else if (!scanned && !measuredNow) l.Text = "-";
             else l.Text = t.Size <= 0 ? L.T("clean_word") : Fmt.Size(t.Size);
         }
 
@@ -135,16 +135,22 @@ namespace Kemas
         void StartScan(bool show = false)
         {
             if (busy) { Toast(L.T("please_wait"), "E916"); return; }
+            // Starting a new scan invalidates the current displayed estimate.
+            // The older complete cache on disk remains dated and untouched.
+            scanned = false; junkTotal = -1;
+            foreach (var t in targets) { t.Size = 0; targetSizes[t.Key].Text = L.T("scanning_short"); }
             homeScanState = 1; RefreshHomeScan();
             TB("JunkText").Text = "...";
             TB("JunkSub").Text = L.T("scanning");
-            foreach (var t in targets) targetSizes[t.Key].Text = L.T("scanning_short");
+            TB("TileJunk").Text = "-";
+            TB("ScoreDesc").Text = L.T("home_estimate_unavailable");
+            UpdateSelectedTotal();
             Log(L.T("scan_start"));
             var c = new Cleaner { SkipRecentTemp = S.SkipRecentTemp };
             activeCleaner = c;
             int done = 0; long found = 0; int withJunk = 0;
             string err = null;
-            var measured = new HashSet<string>();
+            var measured = new Dictionary<string, long>();
             var watch = Stopwatch.StartNew();
             if (show)
             {
@@ -164,15 +170,17 @@ namespace Kemas
                         var tt = t;
                         if (show) Ui(() => { SetOvItem(tt.Key, ItemState.Working, L.T("scanning_short")); OvStep(string.Format(Tx("Scanning {0}...", "Mengimbas {0}..."), L.T("t_" + tt.Key).ToLower(L.Culture))); });
                         long size = c.Measure(t);
-                        int k = System.Threading.Interlocked.Increment(ref done);
                         Ui(() =>
                         {
+                            // Measurement can finish after Stop, or its callback
+                            // may already be queued. Do not publish either result.
+                            if (cancelFlag || c.Cancel) return;
+                            int k = ++done;
                             tt.Size = size;
-                            scanned = true;
-                            SetTargetSize(tt);
+                            SetTargetSize(tt, true);
                             E<ProgressBar>("MainProgress").Value = k * 100.0 / targets.Count;
                             TB("StatusText").Text = L.T("scanning") + "  " + L.T("t_" + tt.Key);
-                            measured.Add(tt.Key);
+                            measured[tt.Key] = size;
                             if (!show) return;
                             if (size > 0 && !tt.IsDns && !tt.MeasureByDrive) { found += size; withJunk++; }
                             SetOvItem(tt.Key, ItemState.Done, tt.IsDns ? L.T("refresh_word") : tt.MeasureByDrive ? L.T("varies_word") : size > 0 ? Fmt.Size(size) : L.T("clean_word"));
@@ -185,28 +193,46 @@ namespace Kemas
             }, () =>
             {
                 activeCleaner = null;
-                junkTotal = targets.Sum(t => t.Size);
-                scanned = true;
-                TB("JunkText").Text = Fmt.Size(junkTotal);
-                TB("JunkSub").Text = string.Format(L.T("across"), targets.Count);
-                lastScanAt = DateTime.Now;
-                homeScanState = !cancelFlag && err == null && measured.Count == targets.Count ? 2 : 3;
+                bool complete = !cancelFlag && !c.Cancel && err == null && measured.Count == targets.Count;
+                scanned = complete;
+                homeScanState = complete ? 2 : 3;
+                if (complete)
+                {
+                    junkTotal = targets.Sum(t => t.Size);
+                    TB("JunkText").Text = Fmt.Size(junkTotal);
+                    TB("JunkSub").Text = string.Format(L.T("across"), targets.Count);
+                    lastScanAt = DateTime.Now;
+                    RecordHealthDay();
+                    Log(string.Format(L.T("scan_done"), Fmt.Size(junkTotal)));
+                    new ScanCache { At = lastScanAt.ToString("o"), Keys = targets.Select(t => t.Key).ToList(), Sizes = targets.Select(t => t.Size).ToList() }.Save();
+                }
+                else
+                {
+                    // Partial observations belong only to the run summary.
+                    // They are not a complete Cleaner or Home estimate.
+                    junkTotal = -1;
+                    foreach (var t in targets) { t.Size = 0; SetTargetSize(t); }
+                    TB("JunkText").Text = "-";
+                    TB("JunkSub").Text = L.T("home_estimate_unavailable");
+                    Log(cancelFlag || c.Cancel ? Tx("Scan stopped; estimate unavailable.", "Imbasan dihentikan; anggaran tidak tersedia.") :
+                        Tx("Scan incomplete; estimate unavailable.", "Imbasan tidak lengkap; anggaran tidak tersedia."));
+                }
                 RefreshHomeScan();
                 if (show) { EngStage("analyze"); OvStep(Tx("Evaluating cleanup opportunities...", "Menilai peluang pembersihan...")); }
-                RecordHealthDay();
                 UpdateSelectedTotal();
                 UpdateStats();
-                Log(string.Format(L.T("scan_done"), Fmt.Size(junkTotal)));
                 PerfLog.Mark("scan " + measured.Count + "/" + targets.Count + " categories" + (show ? "" : " (silent)"), watch.ElapsedMilliseconds);
-                if (!cancelFlag && err == null && measured.Count == targets.Count)
-                    new ScanCache { At = DateTime.Now.ToString("o"), Keys = targets.Select(t => t.Key).ToList(), Sizes = targets.Select(t => t.Size).ToList() }.Save();
                 if (!show) return;
                 // every category that never ran is marked, so a stopped scan is never shown as complete
-                foreach (var t in targets.Where(t => !measured.Contains(t.Key))) SetOvItem(t.Key, ItemState.Skipped, cancelFlag ? L.T("stopped") : L.T("skipped"));
+                foreach (var t in targets.Where(t => !measured.ContainsKey(t.Key))) SetOvItem(t.Key, ItemState.Skipped, cancelFlag ? L.T("stopped") : L.T("skipped"));
                 engDetails.Clear();
-                foreach (var t in targets.OrderByDescending(t => measured.Contains(t.Key) ? t.Size : -1))
-                    engDetails.Add(Tuple.Create(L.T("t_" + t.Key), !measured.Contains(t.Key) ? L.T("skipped") : t.IsDns ? L.T("refresh_word") : t.MeasureByDrive ? L.T("varies_word") : t.Size > 0 ? Fmt.Size(t.Size) : L.T("clean_word"),
-                        !measured.Contains(t.Key) ? "skip" : t.Size > 0 ? "ok" : "zero"));
+                foreach (var t in targets.OrderByDescending(t => measured.ContainsKey(t.Key) ? measured[t.Key] : -1))
+                {
+                    long size;
+                    bool known = measured.TryGetValue(t.Key, out size);
+                    engDetails.Add(Tuple.Create(L.T("t_" + t.Key), !known ? L.T("skipped") : t.IsDns ? L.T("refresh_word") : t.MeasureByDrive ? L.T("varies_word") : size > 0 ? Fmt.Size(size) : L.T("clean_word"),
+                        !known ? "skip" : size > 0 ? "ok" : "zero"));
+                }
                 int skipped = targets.Count - measured.Count;
                 var chips = new List<Tuple<string, string>> { Tuple.Create(string.Format(Tx("{0} of {1} categories scanned", "{0} daripada {1} kategori diimbas"), measured.Count, targets.Count), skipped > 0 ? "warn" : "good") };
                 if (withJunk > 0) chips.Add(Tuple.Create(string.Format(Tx("{0} with junk", "{0} ada sampah"), withJunk), "cyan"));
@@ -215,9 +241,10 @@ namespace Kemas
                 notes.Add(Tuple.Create(Tx("A scan only measures. Nothing has been deleted; you choose what to clean next.", "Imbasan hanya mengukur. Tiada apa dipadam; anda pilih apa yang hendak dibersihkan."), false));
                 if (skipped > 0) notes.Add(Tuple.Create(string.Format(Tx("{0} categories were not scanned{1}. The total covers only the scanned ones.", "{0} kategori tidak diimbas{1}. Jumlah hanya meliputi yang diimbas."), skipped, cancelFlag ? Tx(" because you stopped the scan", " kerana anda menghentikan imbasan") : ""), true));
                 if (err != null) notes.Add(Tuple.Create(Tx("Error: ", "Ralat: ") + err, true));
-                string outcome = err != null && measured.Count == 0 ? "error" : cancelFlag ? "cancel" : err != null || skipped > 0 ? "partial" : "done";
+                string outcome = err != null && measured.Count == 0 ? "error" : cancelFlag || c.Cancel ? "cancel" : !complete ? "partial" : "done";
                 string title = outcome == "done" ? Tx("Analysis complete", "Analisis selesai") : outcome == "cancel" ? Tx("Scan stopped", "Imbasan dihentikan") : outcome == "error" ? Tx("Scan failed", "Imbasan gagal") : Tx("Scan partly complete", "Imbasan separa selesai");
-                string sub = found > 0 ? Tx("Cleanup opportunities found. Review them before anything is removed.", "Peluang pembersihan dijumpai. Semak dahulu sebelum apa-apa dibuang.") : Tx("Nothing worth cleaning right now.", "Tiada yang perlu dibersihkan buat masa ini.");
+                string sub = !complete ? Tx("Results are incomplete. Scan again before relying on the estimate.", "Hasil tidak lengkap. Imbas semula sebelum menggunakan anggaran.") :
+                    found > 0 ? Tx("Cleanup opportunities found. Review them before anything is removed.", "Peluang pembersihan dijumpai. Semak dahulu sebelum apa-apa dibuang.") : Tx("Nothing worth cleaning right now.", "Tiada yang perlu dibersihkan buat masa ini.");
                 engAgain = () => StartScan(true);
                 ShowDone(title, outcome == "error" ? err : sub, found, false, Tx("Space identified", "Ruang dikenal pasti"), chips, notes, outcome);
             });
