@@ -723,6 +723,47 @@ namespace Kemas
             }
             return false;
         }
+        internal static List<Tuple<string, string>> DiscoverDeepCaches(IEnumerable<string> roots, Func<bool> cancel, int maxEntries = 100000)
+        {
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Cache", "Code Cache", "GPUCache", "CachedData", "ShaderCache", "GrShaderCache", "Service Worker\\CacheStorage", "DawnCache", "INetCache" };
+            var res = new List<Tuple<string, string>>();
+            foreach (var root in roots)
+            {
+                string[] apps; try { apps = Directory.GetDirectories(root); } catch { continue; }
+                foreach (var app in apps)
+                {
+                    var an = Path.GetFileName(app);
+                    if (an.Equals("Temp", StringComparison.OrdinalIgnoreCase) || an.Equals("Packages", StringComparison.OrdinalIgnoreCase)) continue;
+                    var stack = new Stack<Tuple<string, int>>(); stack.Push(Tuple.Create(app, 0));
+                    while (stack.Count > 0)
+                    {
+                        var t = stack.Pop(); string[] subs; try { subs = Directory.GetDirectories(t.Item1); } catch { continue; }
+                        foreach (var s in subs)
+                        {
+                            var n = Path.GetFileName(s);
+                            if (names.Contains(n)) res.Add(Tuple.Create(an, s));
+                            else if (t.Item2 < 4) stack.Push(Tuple.Create(s, t.Item2 + 1));
+                        }
+                    }
+                }
+            }
+            return res;
+        }
+
+        internal static List<string> DiscoverBrowserCaches(string browserRoot, IEnumerable<string> roots, Func<bool> cancel, int maxEntries = 100000)
+        {
+            var dirs = new List<string>();
+            if (!Directory.Exists(browserRoot)) return dirs;
+            try
+            {
+                foreach (var prof in Directory.GetDirectories(browserRoot))
+                    foreach (var c in new[] { "Cache", "Code Cache", "GPUCache", "cache2", "Service Worker\\CacheStorage" })
+                    { var p = Path.Combine(prof, c); if (Directory.Exists(p)) dirs.Add(p); }
+                foreach (var c in new[] { "Cache", "Code Cache", "GPUCache" }) { var p = Path.Combine(browserRoot, c); if (Directory.Exists(p)) dirs.Add(p); }
+            }
+            catch { }
+            return dirs.Distinct().ToList();
+        }
         sealed class CacheItem
         {
             internal string Path;
@@ -1463,41 +1504,12 @@ namespace Kemas
                 sel => sel.Count(r => FileOps.Recycle(new[] { (string)r.Tag })));
         }
 
-        static List<Tuple<string, string>> CacheDirs()
-        {
-            var la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            var ra = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Cache", "Code Cache", "GPUCache", "CachedData", "ShaderCache", "GrShaderCache", "Service Worker\\CacheStorage", "DawnCache", "INetCache" };
-            var res = new List<Tuple<string, string>>();
-            foreach (var root in new[] { la, ra })
-            {
-                string[] apps; try { apps = Directory.GetDirectories(root); } catch { continue; }
-                foreach (var app in apps)
-                {
-                    var an = Path.GetFileName(app);
-                    if (an.Equals("Temp", StringComparison.OrdinalIgnoreCase) || an.Equals("Packages", StringComparison.OrdinalIgnoreCase)) continue;
-                    var stack = new Stack<Tuple<string, int>>(); stack.Push(Tuple.Create(app, 0));
-                    while (stack.Count > 0)
-                    {
-                        var t = stack.Pop(); string[] subs; try { subs = Directory.GetDirectories(t.Item1); } catch { continue; }
-                        foreach (var s in subs)
-                        {
-                            var n = Path.GetFileName(s);
-                            if (names.Contains(n)) res.Add(Tuple.Create(an, s));
-                            else if (t.Item2 < 4) stack.Push(Tuple.Create(s, t.Item2 + 1));
-                        }
-                    }
-                }
-            }
-            return res;
-        }
-
         void ModDeepApp()
         {
             FileTable("DeepApp", Tx("Cache folders that apps rebuild by themselves (Cache, Code Cache, GPU cache). Settings, logins and your data are not touched.", "Folder cache yang dibina semula oleh apps (Cache, Code Cache, cache GPU). Tetapan, log masuk dan data anda tidak disentuh."),
                 Tx("Measuring app caches...", "Mengukur cache apps..."),
                 new[] { Tx("App", "Apps") + "|2", Tx("Cache folder", "Folder cache") + "|5", Tx("Size", "Saiz") },
-                cancel => CacheDirs().Select(t => { long n = FileOps.DirSize(t.Item2); return new ModRow { C0 = t.Item1, C1 = t.Item2, C2 = Fmt.Size(n), Num = n, Tag = t.Item2 }; }).Where(r => r.Num > 1024 * 1024).OrderByDescending(r => r.Num).ToList(),
+                cancel => FileOps.DiscoverDeepCaches(new[] { Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) }, cancel).Select(t => { long n = FileOps.DirSize(t.Item2); return new ModRow { C0 = t.Item1, C1 = t.Item2, C2 = Fmt.Size(n), Num = n, Tag = t.Item2 }; }).Where(r => r.Num > 1024 * 1024).OrderByDescending(r => r.Num).ToList(),
                 Tx("Clean selected", "Bersihkan dipilih"), Tx("Empty {0} cache folders ({1})? Close those apps first; files in use are skipped.", "Kosongkan {0} folder cache ({1})? Tutup apps itu dahulu; fail yang digunakan dilangkau."),
                 sel => sel.Count(r => FileOps.EmptyDir((string)r.Tag) > 0));
         }
@@ -1550,17 +1562,7 @@ namespace Kemas
                     var rows = new List<ModRow>();
                     foreach (var b in browsers)
                     {
-                        if (!Directory.Exists(b.Item2)) continue;
-                        var dirs = new List<string>();
-                        try
-                        {
-                            foreach (var prof in Directory.GetDirectories(b.Item2))
-                                foreach (var c in new[] { "Cache", "Code Cache", "GPUCache", "cache2", "Service Worker\\CacheStorage" })
-                                { var p = Path.Combine(prof, c); if (Directory.Exists(p)) dirs.Add(p); }
-                            foreach (var c in new[] { "Cache", "Code Cache", "GPUCache" }) { var p = Path.Combine(b.Item2, c); if (Directory.Exists(p)) dirs.Add(p); }
-                        }
-                        catch { }
-                        if (b.Item1 == "Firefox") { var fc = Path.Combine(la, @"Mozilla\Firefox\Profiles"); try { foreach (var prof in Directory.GetDirectories(fc)) { var p = Path.Combine(prof, "cache2"); if (Directory.Exists(p) && !dirs.Contains(p)) dirs.Add(p); } } catch { } }
+                        var dirs = FileOps.DiscoverBrowserCaches(b.Item2, new[] { la, Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) }, cancel);
                         foreach (var d in dirs.Distinct()) { long n = FileOps.DirSize(d); if (n > 0) rows.Add(new ModRow { C0 = b.Item1, C1 = Tx("Cache", "Cache") + " · " + Path.GetFileName(d), C2 = d, C3 = Fmt.Size(n), Num = n, Tag = d }); }
                     }
                     return rows.OrderByDescending(r => r.Num).ToList();

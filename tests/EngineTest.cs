@@ -692,6 +692,47 @@ class T {
           "S01 cache preserves locked/read-only files without changing attributes");
       }
     } finally { File.SetAttributes(cacheReadonlyFile,File.GetAttributes(cacheReadonlyFile)&~FileAttributes.ReadOnly); }
+    // S01 RED: actual discovery helpers, isolated fake app-data and browser profiles.
+    var discoverRoot=Path.Combine(root,"cache-discovery");
+    var discoverBrowser=Path.Combine(discoverRoot,"Browser","Profiles");
+    var discoverProfile=Path.Combine(discoverBrowser,"Default");
+    var discoverCache=Path.Combine(discoverProfile,"Cache");
+    var discoverWorker=Path.Combine(discoverProfile,"Service Worker","CacheStorage");
+    Directory.CreateDirectory(discoverCache); Directory.CreateDirectory(discoverWorker);
+    var discoverOutside=Path.Combine(root,"cache-discovery-outside");
+    Directory.CreateDirectory(Path.Combine(discoverOutside,"Cache"));
+    var discoverAlias=Path.Combine(discoverBrowser,"Redirected");
+    try {
+      using (var discoverProcess=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+        "/d /c mklink /J \""+discoverAlias+"\" \""+discoverOutside+"\"") { UseShellExecute=false, CreateNoWindow=true })) {
+        discoverProcess.WaitForExit();
+        Check(discoverProcess.ExitCode==0 && Directory.Exists(discoverAlias) &&
+          (File.GetAttributes(discoverAlias)&FileAttributes.ReparsePoint)!=0,"S01 discovery junction created");
+      }
+      var deepDiscovered=FileOps.DiscoverDeepCaches(new[]{discoverRoot},()=>false);
+      var browserDiscovered=FileOps.DiscoverBrowserCaches(discoverBrowser,new[]{discoverRoot},()=>false);
+      Check(deepDiscovered.Any(x=>x.Item2==discoverCache) && browserDiscovered.Contains(discoverCache) &&
+        browserDiscovered.Contains(discoverWorker),"S01 ordinary deep/browser discovery control");
+      Check(deepDiscovered.Any(x=>x.Item2==discoverWorker),"S01 deep discovery recognizes intended Service Worker cache leaf");
+      Check(!deepDiscovered.Any(x=>x.Item2.StartsWith(discoverAlias+"\\",StringComparison.OrdinalIgnoreCase)),
+        "S01 deep discovery rejects redirected ancestors before offering candidates");
+      Check(!browserDiscovered.Any(x=>x.StartsWith(discoverAlias+"\\",StringComparison.OrdinalIgnoreCase)),
+        "S01 browser discovery rejects redirected profiles before offering candidates");
+      Check(FileOps.DiscoverBrowserCaches(discoverOutside,new[]{discoverRoot},()=>false).Count==0,
+        "S01 browser discovery refuses outside allowed scope");
+      Check(FileOps.DiscoverDeepCaches(new[]{discoverRoot},()=>true).Count==0 &&
+        FileOps.DiscoverBrowserCaches(discoverBrowser,new[]{discoverRoot},()=>true).Count==0,
+        "S01 cache discovery cancels before returning candidates");
+      Check(FileOps.DiscoverDeepCaches(new[]{discoverRoot},()=>false,1).Count==0 &&
+        FileOps.DiscoverBrowserCaches(discoverBrowser,new[]{discoverRoot},()=>false,1).Count==0,
+        "S01 cache discovery rejects incomplete directory budget");
+      var duplicateDiscover=FileOps.DiscoverDeepCaches(new[]{discoverRoot,discoverRoot},()=>false);
+      Check(duplicateDiscover.Select(x=>x.Item2).Distinct(StringComparer.OrdinalIgnoreCase).Count()==duplicateDiscover.Count,
+        "S01 deep discovery deduplicates overlapping supplied roots");
+    } finally {
+      if (Directory.Exists(discoverAlias) && (File.GetAttributes(discoverAlias)&FileAttributes.ReparsePoint)!=0)
+        Directory.Delete(discoverAlias,false);
+    }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));
