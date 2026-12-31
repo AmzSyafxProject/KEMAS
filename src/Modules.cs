@@ -885,6 +885,37 @@ namespace Kemas
         // Explicit Cleaner files have known providers but no cache-root naming
         // convention. Pin their plain ancestors root-first, including hidden
         // directories such as AppData, then inspect the leaf without following it.
+        // Root identity for standard Cleaner folder providers. Keep every
+        // plain ancestor and the selected root open without delete sharing
+        // during the measurement/action; child entries are a separate gate.
+        internal static bool WithPlainDirectory(string path, DuplicateFileIdentity? expected, Func<DuplicateFileIdentity, bool> work)
+        {
+            var held = new List<Microsoft.Win32.SafeHandles.SafeFileHandle>();
+            try
+            {
+                if (!HasDriveAbsolutePath(path) || work == null) return false;
+                path = Path.GetFullPath(path);
+                var chain = new Stack<string>();
+                for (var parent = path; !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
+                    chain.Push(parent);
+                DuplicateFileIdentity identity = default(DuplicateFileIdentity);
+                while (chain.Count != 0)
+                {
+                    var handle = CreateFileW(chain.Pop(), 0x80u, 0x3u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero);
+                    held.Add(handle);
+                    CacheHandleInfo info;
+                    if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info) ||
+                        (info.Attributes & (uint)FileAttributes.Directory) == 0 ||
+                        (info.Attributes & (uint)FileAttributes.ReparsePoint) != 0) return false;
+                    if (chain.Count == 0 &&
+                        (!GetFileInformationByHandleEx(handle, FileIdInfo, out identity, (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) ||
+                         (identity.FileIdLow == 0 && identity.FileIdHigh == 0))) return false;
+                }
+                return (!expected.HasValue || SameDuplicateIdentity(expected.Value, identity)) && work(identity);
+            }
+            catch { return false; }
+            finally { foreach (var handle in held) handle.Dispose(); }
+        }
         internal static bool TryReadDirectItem(string path, out CacheItem item, bool fingerprint = false, Func<bool> cancelled = null)
         {
             return AccessDirectItem(path, null, out item, fingerprint, cancelled);

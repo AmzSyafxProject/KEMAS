@@ -440,22 +440,60 @@ namespace Kemas
             return total;
         }
 
+        sealed class FolderAction
+        {
+            internal string Path;
+            internal FileOps.DuplicateFileIdentity Id;
+            internal long Bytes;
+        }
         public long Measure(CleanTarget t)
         {
-            long directBytes;
-            return MeasureCore(t, null, out directBytes);
+            long directBytes, folderBytes;
+            return MeasureCore(t, null, null, out directBytes, out folderBytes);
         }
-        // Capture exactly the explicit files measured for this execution.
-        long MeasureCore(CleanTarget t, List<FileOps.CacheItem> snapshot, out long directBytes)
+        // Capture exactly the explicit files and folder roots measured for this execution.
+        long MeasureCore(CleanTarget t, List<FileOps.CacheItem> snapshot, List<FolderAction> folders,
+            out long directBytes, out long folderBytes)
         {
             long total = 0;
             directBytes = 0;
+            folderBytes = 0;
             try
             {
                 if (t.CustomSize != null) total += t.CustomSize();
                 // temp folders: files from the last 24 h are kept by the clean, so they are not counted as junk either
                 var cutoff = SkipRecentTemp && (t.Key == "usertemp" || t.Key == "wintemp") ? DateTime.Now.AddHours(-24) : default(DateTime);
-                if (t.Folders != null) foreach (var p in t.Folders()) if (!string.IsNullOrEmpty(p)) total += TreeSize(p, cutoff);
+                if (t.Folders != null)
+                {
+                    var seenFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var p in t.Folders())
+                    {
+                        if (Cancel) break;
+                        if (string.IsNullOrEmpty(p)) continue;
+                        var full = Path.GetFullPath(p).TrimEnd('\\', '/');
+                        if (!seenFolders.Add(full)) continue;
+                        long size = 0;
+                        if (folders != null && !t.NoFolderClear)
+                        {
+                            if (!Directory.Exists(p)) continue;
+                            if (full.Length <= 3 || NeverClean.Contains(Norm(full)) ||
+                                !FileOps.WithPlainDirectory(full, null, id =>
+                                {
+                                    size = TreeSize(full, cutoff);
+                                    if (Cancel) return false;
+                                    folders.Add(new FolderAction { Path = full, Id = id, Bytes = size });
+                                    return true;
+                                }))
+                            {
+                                locked++;
+                                continue;
+                            }
+                        }
+                        else size = TreeSize(p, cutoff);
+                        total += size;
+                        if (!t.NoFolderClear) folderBytes += size;
+                    }
+                }
                 if (t.Files != null)
                 {
                     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -579,8 +617,9 @@ namespace Kemas
                 if (why != null) { r.State = ItemState.Skipped; r.Notes.Add(why); return r; }
             }
             var directSnapshot = new List<FileOps.CacheItem>();
-            long directBefore, directRemoved = 0;
-            long before = MeasureCore(t, directSnapshot, out directBefore);
+            var folderSnapshot = new List<FolderAction>();
+            long directBefore, folderBefore, directRemoved = 0, folderRemoved = 0;
+            long before = MeasureCore(t, directSnapshot, folderSnapshot, out directBefore, out folderBefore);
             if (Cancel) { r.State = ItemState.Skipped; return r; }
             long driveBefore = t.MeasureByDrive ? FreeSpace() : 0;
             bool isTemp = t.Key == "usertemp" || t.Key == "wintemp";
@@ -599,7 +638,22 @@ namespace Kemas
                 if (!Cancel && t.Folders != null && !t.NoFolderClear)
                 {
                     started = true;
-                    foreach (var p in t.Folders()) { if (Cancel) break; ClearFolder(p, isTemp); }
+                    var cutoff = isTemp && SkipRecentTemp ? DateTime.Now.AddHours(-24) : default(DateTime);
+                    foreach (var folder in folderSnapshot)
+                    {
+                        if (Cancel) break;
+                        // Revalidate the exact measured root, not a fresh provider result.
+                        // A rejected root cannot contribute to the logical cleanup estimate.
+                        if (!FileOps.WithPlainDirectory(folder.Path, folder.Id, id =>
+                        {
+                            if (Cancel) return false;
+                            long currentBefore = TreeSize(folder.Path, cutoff);
+                            if (Cancel || !ClearFolder(folder.Path, isTemp)) return false;
+                            long currentAfter = new Cleaner { SkipRecentTemp = SkipRecentTemp }.TreeSize(folder.Path, cutoff);
+                            folderRemoved += Math.Min(folder.Bytes, Math.Max(0, currentBefore - currentAfter));
+                            return true;
+                        })) locked++;
+                    }
                 }
                 if (!Cancel && t.Files != null)
                 {
@@ -621,10 +675,12 @@ namespace Kemas
             }
             // Never interpret a cancelled measurement as zero remaining bytes.
             // A separate non-cancelled measuring instance does not reset this operation's cancellation flag.
-            long directAfter;
-            t.Size = new Cleaner { SkipRecentTemp = SkipRecentTemp }.MeasureCore(t, null, out directAfter);
-            // A vanished/replaced explicit file is not evidence that KEMAS removed it.
-            r.Freed = Math.Max(0, (before - directBefore) - (t.Size - directAfter)) + directRemoved;
+            long directAfter, folderAfter;
+            t.Size = new Cleaner { SkipRecentTemp = SkipRecentTemp }.MeasureCore(t, null, null, out directAfter, out folderAfter);
+            // Scope changes alone are not evidence of removal. Folder values
+            // remain bounded, same-root before/after logical estimates.
+            r.Freed = Math.Max(0, (before - directBefore - folderBefore) - (t.Size - directAfter - folderAfter)) +
+                directRemoved + folderRemoved;
             if (t.MeasureByDrive) { r.Freed = Math.Max(0, FreeSpace() - driveBefore); t.Size = 0; }
             r.Locked = locked;
             r.Scheduled = scheduled;
