@@ -75,47 +75,60 @@ class T {
     var actionRoot=Path.Combine(root,"duplicate-action"); Directory.CreateDirectory(actionRoot);
     var retainedPath=Path.Combine(actionRoot,"original.bin");
     var candidatePath=Path.Combine(actionRoot,"copy.bin");
-    var actionRow=new ModRow { Tag=candidatePath, DuplicateRetainedPath=retainedPath, Num=4, Sel=true };
+    var sameBytes=new byte[1024*1024]; sameBytes[0]=11;
+    var differentBytes=(byte[])sameBytes.Clone(); differentBytes[0]=12;
+    Func<string,string,ModRow> scannedAction=(originalPath,copyPath)=>{
+      var scanned=FileOps.FindDuplicateRows(new[]{new FileInfo(originalPath),new FileInfo(copyPath)},()=>false,(en,ms)=>en);
+      var selected=scanned.Single(item=>!item.IsRetainedCopy && (string)item.Tag==copyPath && item.DuplicateRetainedPath==originalPath);
+      selected.Sel=true; return selected;
+    };
     int recycleCalls=0; string[] requestedPaths=null;
     Func<IEnumerable<string>,bool> shellBoundary=paths=>{ recycleCalls++; requestedPaths=paths.ToArray(); return true; };
-    File.WriteAllText(retainedPath,"same"); File.WriteAllText(candidatePath,"same");
+    File.WriteAllBytes(retainedPath,sameBytes); File.WriteAllBytes(candidatePath,sameBytes);
+    File.SetLastWriteTimeUtc(retainedPath,DateTime.UtcNow.AddDays(-2));
+    var actionRow=scannedAction(retainedPath,candidatePath);
     Check(FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==1 && requestedPaths.SequenceEqual(new[]{candidatePath}),
           "S01 unchanged duplicate reaches recycle boundary, never original");
-    recycleCalls=0; File.WriteAllText(candidatePath,"diff");
+    recycleCalls=0; File.WriteAllBytes(candidatePath,differentBytes);
     Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
           "S01 changed candidate of equal size skips recycle");
-    File.WriteAllText(candidatePath,"same"); File.WriteAllText(retainedPath,"diff"); recycleCalls=0;
+    File.WriteAllBytes(candidatePath,sameBytes); File.WriteAllBytes(retainedPath,differentBytes); recycleCalls=0;
     Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
           "S01 changed retained original of equal size skips recycle");
     File.Delete(retainedPath); recycleCalls=0;
     Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
           "S01 missing retained original skips recycle");
     // --- S01: a different path may not represent an independent physical copy.
-    File.WriteAllText(retainedPath,"same"); File.WriteAllText(candidatePath,"same");
-    var hardAlias=Path.Combine(actionRoot,"hard-alias.bin");
+    File.WriteAllBytes(retainedPath,sameBytes); File.WriteAllBytes(candidatePath,sameBytes);
+    File.SetLastWriteTimeUtc(retainedPath,DateTime.UtcNow.AddDays(-2));
+    actionRow=scannedAction(retainedPath,candidatePath);
+    var hardAlias=Path.Combine(actionRoot,"z-hard-alias.bin");
     using (var hp=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c mklink /H \"" + hardAlias + "\" \"" + retainedPath + "\"") { UseShellExecute=false, CreateNoWindow=true })) {
       hp.WaitForExit();
       Check(hp.ExitCode==0 && File.Exists(hardAlias), "S01 synthetic hard-link fixture created");
     }
-    actionRow.Tag=hardAlias; recycleCalls=0;
-    Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0 && File.Exists(retainedPath),
+    var aliasRow=scannedAction(retainedPath,hardAlias); recycleCalls=0;
+    Check(!FileOps.RecycleDuplicate(aliasRow,shellBoundary) && recycleCalls==0 && File.Exists(retainedPath),
           "S01 hard-link alias of retained file must not reach recycle");
     actionRow.Tag=retainedPath; recycleCalls=0;
     Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
           "S01 same retained path skips recycle");
     var redirectTarget=Path.Combine(actionRoot,"real-folder"); Directory.CreateDirectory(redirectTarget);
-    File.WriteAllText(Path.Combine(redirectTarget,"inside.bin"),"same");
+    var insidePath=Path.Combine(redirectTarget,"inside.bin"); File.WriteAllBytes(insidePath,sameBytes);
     var dupJunction=Path.Combine(actionRoot,"redirect-folder");
     using (var jp2=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", "/d /c mklink /J \"" + dupJunction + "\" \"" + redirectTarget + "\"") { UseShellExecute=false, CreateNoWindow=true })) {
       jp2.WaitForExit();
       Check(jp2.ExitCode==0 && Directory.Exists(dupJunction), "S01 synthetic duplicate junction fixture created");
     }
     try {
-      actionRow.Tag=Path.Combine(dupJunction,"inside.bin"); recycleCalls=0;
-      Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+      var redirectedCandidate=scannedAction(retainedPath,insidePath);
+      redirectedCandidate.Tag=Path.Combine(dupJunction,"inside.bin"); recycleCalls=0;
+      Check(!FileOps.RecycleDuplicate(redirectedCandidate,shellBoundary) && recycleCalls==0,
             "S01 candidate through redirected ancestor skips recycle");
-      actionRow.Tag=candidatePath; actionRow.DuplicateRetainedPath=Path.Combine(dupJunction,"inside.bin"); recycleCalls=0;
-      Check(!FileOps.RecycleDuplicate(actionRow,shellBoundary) && recycleCalls==0,
+      File.SetLastWriteTimeUtc(insidePath,DateTime.UtcNow.AddDays(-2));
+      var redirectedRetained=scannedAction(insidePath,candidatePath);
+      redirectedRetained.DuplicateRetainedPath=Path.Combine(dupJunction,"inside.bin"); recycleCalls=0;
+      Check(!FileOps.RecycleDuplicate(redirectedRetained,shellBoundary) && recycleCalls==0,
             "S01 retained file through redirected ancestor skips recycle");
     } finally { if (Directory.Exists(dupJunction)) Directory.Delete(dupJunction); }
     actionRow.Tag=candidatePath; actionRow.DuplicateRetainedPath=retainedPath;

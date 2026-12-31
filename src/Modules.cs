@@ -44,6 +44,9 @@ namespace Kemas
         public string C4 { get; set; }
         public object Tag;
         public string DuplicateRetainedPath { get; set; }
+        // Snapshot of the two hashed files; never infer identity from their current paths.
+        internal FileOps.DuplicateFileIdentity DuplicateFileId, DuplicateRetainedFileId;
+        internal string DuplicateDigest;
         public long Num;
         public string Glyph { get; set; }
         public Brush Tile { get; set; }
@@ -79,7 +82,7 @@ namespace Kemas
         // FILE_ID_INFO (Win8+): volume identifier plus 128-bit file ID.
         // Compare open handles, not path strings; hard links share this identity.
         [StructLayout(LayoutKind.Sequential)]
-        struct DuplicateFileIdentity
+        internal struct DuplicateFileIdentity
         {
             public ulong VolumeSerial, FileIdLow, FileIdHigh;
         }
@@ -102,7 +105,7 @@ namespace Kemas
         // Keep the retained file open without write/delete sharing while recycling the candidate.
         public static bool RecycleDuplicate(ModRow row, Func<IEnumerable<string>, bool> recycle)
         {
-            if (row == null || !row.CanSelect || !row.Sel || recycle == null || row.Num <= 0) return false;
+            if (row == null || !row.CanSelect || !row.Sel || recycle == null || row.Num <= 0 || string.IsNullOrEmpty(row.DuplicateDigest)) return false;
             try
             {
                 var selectedPath = row.Tag as string;
@@ -115,10 +118,13 @@ namespace Kemas
                     !PlainDuplicatePath(selectedPath) || !PlainDuplicatePath(retainedPath)) return false;
                 using (var original = new FileStream(retainedPath, FileMode.Open, FileAccess.Read, FileShare.Read))
                 using (var candidate = new FileStream(selectedPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                using (var sha = SHA256.Create())
                 {
                     DuplicateFileIdentity originalId, candidateId;
                     if (!TryDuplicateIdentity(original, out originalId) || !TryDuplicateIdentity(candidate, out candidateId) ||
-                        SameDuplicateIdentity(originalId, candidateId)) return false;
+                        SameDuplicateIdentity(originalId, candidateId) ||
+                        !SameDuplicateIdentity(originalId, row.DuplicateRetainedFileId) ||
+                        !SameDuplicateIdentity(candidateId, row.DuplicateFileId)) return false;
                     if (original.Length != row.Num || candidate.Length != row.Num) return false;
                     var a = new byte[64 * 1024]; var b = new byte[a.Length];
                     int count;
@@ -126,7 +132,10 @@ namespace Kemas
                     {
                         if (candidate.Read(b, 0, count) != count) return false;
                         for (int i = 0; i < count; i++) if (a[i] != b[i]) return false;
+                        sha.TransformBlock(a, 0, count, a, 0);
                     }
+                    sha.TransformFinalBlock(new byte[0], 0, 0);
+                    if (!StringComparer.Ordinal.Equals(Convert.ToBase64String(sha.Hash), row.DuplicateDigest)) return false;
                     if (candidate.ReadByte() != -1 || !PlainDuplicatePath(selectedPath) || !PlainDuplicatePath(retainedPath)) return false;
                     return recycle(new[] { selectedPath });
                 }
@@ -139,21 +148,39 @@ namespace Kemas
             var bySize = new Dictionary<long, List<FileInfo>>();
             foreach (var f in files) { long len; try { len = f.Length; } catch { continue; } if (len < 1024 * 1024) continue; List<FileInfo> l; if (!bySize.TryGetValue(len, out l)) bySize[len] = l = new List<FileInfo>(); l.Add(f); }
             var rows = new List<ModRow>(); int grp = 0;
-            using (var sha = SHA1.Create())
+            using (var sha = SHA256.Create())
                 foreach (var kv in bySize.Where(k => k.Value.Count > 1).OrderByDescending(k => k.Key))
                 {
                     if (cancel()) break;
                     var byHash = new Dictionary<string, List<FileInfo>>();
-                    foreach (var f in kv.Value) { try { string h; using (var s = f.OpenRead()) h = Convert.ToBase64String(sha.ComputeHash(s)); List<FileInfo> l; if (!byHash.TryGetValue(h, out l)) byHash[h] = l = new List<FileInfo>(); l.Add(f); } catch { } }
-                    foreach (var g in byHash.Values.Where(v => v.Count > 1))
+                    var identities = new Dictionary<FileInfo, DuplicateFileIdentity>();
+                    foreach (var f in kv.Value)
+                    {
+                        try
+                        {
+                            if (!PlainDuplicatePath(f.FullName)) continue;
+                            string h; DuplicateFileIdentity identity;
+                            using (var s = f.OpenRead())
+                            {
+                                if (s.Length != kv.Key || !TryDuplicateIdentity(s, out identity)) continue;
+                                h = Convert.ToBase64String(sha.ComputeHash(s));
+                            }
+                            identities[f] = identity;
+                            List<FileInfo> l;
+                            if (!byHash.TryGetValue(h, out l)) byHash[h] = l = new List<FileInfo>();
+                            l.Add(f);
+                        }
+                        catch { } // No snapshot means no actionable duplicate row.
+                    }
+                    foreach (var g in byHash.Where(v => v.Value.Count > 1))
                     {
                         grp++; int i = 0;
-                        var ordered = g.OrderBy(x => x.LastWriteTime).ThenBy(x => x.FullName, StringComparer.OrdinalIgnoreCase).ToList();
+                        var ordered = g.Value.OrderBy(x => x.LastWriteTime).ThenBy(x => x.FullName, StringComparer.OrdinalIgnoreCase).ToList();
                         var retainedPath = ordered[0].FullName;
                         foreach (var f in ordered)
                         {
                             bool retained = i++ == 0;
-                            rows.Add(new ModRow { C0 = f.Name, C1 = f.DirectoryName, C2 = Fmt.Size(kv.Key), C3 = "#" + grp, C4 = retained ? translate("Original (oldest)", "Asal (tertua)") : translate("Duplicate", "Pendua"), IsRetainedCopy = retained, DuplicateRetainedPath = retainedPath, Num = kv.Key, Tag = f.FullName });
+                            rows.Add(new ModRow { C0 = f.Name, C1 = f.DirectoryName, C2 = Fmt.Size(kv.Key), C3 = "#" + grp, C4 = retained ? translate("Original (oldest)", "Asal (tertua)") : translate("Duplicate", "Pendua"), IsRetainedCopy = retained, DuplicateRetainedPath = retainedPath, DuplicateFileId = identities[f], DuplicateRetainedFileId = identities[ordered[0]], DuplicateDigest = g.Key, Num = kv.Key, Tag = f.FullName });
                         }
                     }
                     if (grp > 400) break;
