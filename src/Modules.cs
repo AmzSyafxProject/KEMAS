@@ -835,7 +835,8 @@ namespace Kemas
             internal string Path;
             internal DuplicateFileIdentity Id;
             internal bool Directory;
-            internal long Bytes, Written, Changed;
+            internal long Bytes, Written;
+            internal string DirectDigest;
         }
         [StructLayout(LayoutKind.Sequential)]
         struct CacheHandleInfo
@@ -884,29 +885,17 @@ namespace Kemas
         // Explicit Cleaner files have known providers but no cache-root naming
         // convention. Pin their plain ancestors root-first, including hidden
         // directories such as AppData, then inspect the leaf without following it.
-        internal static bool TryReadDirectItem(string path, out CacheItem item)
+        internal static bool TryReadDirectItem(string path, out CacheItem item, bool fingerprint = false, Func<bool> cancelled = null)
         {
-            return AccessDirectItem(path, null, out item);
+            return AccessDirectItem(path, null, out item, fingerprint, cancelled);
         }
-        internal static bool DeleteDirectItem(CacheItem expected)
+        internal static bool DeleteDirectItem(CacheItem expected, Func<bool> cancelled = null)
         {
             CacheItem ignored;
-            return expected != null && AccessDirectItem(expected.Path, expected, out ignored);
+            return expected != null && !string.IsNullOrEmpty(expected.DirectDigest) &&
+                AccessDirectItem(expected.Path, expected, out ignored, true, cancelled);
         }
-        // FILE_BASIC_INFO includes metadata change time as well as last write
-        // time. A normal timestamp restoration must not mask a changed file.
-        // This is still filesystem metadata, not a content hash.
-        [StructLayout(LayoutKind.Sequential)]
-        struct DirectBasicInfo
-        {
-            internal long Created, Accessed, Written, Changed;
-            internal uint Attributes;
-        }
-        [DllImport("kernel32.dll", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        static extern bool GetFileInformationByHandleEx(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int infoClass,
-            out DirectBasicInfo info, uint size);
-        static bool AccessDirectItem(string path, CacheItem expected, out CacheItem item)
+        static bool AccessDirectItem(string path, CacheItem expected, out CacheItem item, bool fingerprint, Func<bool> cancelled)
         {
             item = null;
             var held = new List<Microsoft.Win32.SafeHandles.SafeFileHandle>();
@@ -927,23 +916,44 @@ namespace Kemas
                         (info.Attributes & (uint)FileAttributes.Directory) == 0 ||
                         (info.Attributes & (uint)FileAttributes.ReparsePoint) != 0) return false;
                 }
-                // DELETE only for an already measured file. Exclusive access
-                // prevents concurrent writes/renames while this handle is checked.
-                using (var handle = CreateFileW(path, expected == null ? 0x80u : 0x10080u,
-                    expected == null ? 0x7u : 0u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
+                // Ordinary scan size reads metadata only. A Clean invocation
+                // fingerprints its measured contents with write/delete sharing
+                // denied, then hashes again on the exclusive DELETE handle.
+                if (cancelled != null && cancelled()) return false;
+                uint access = 0x80u | (fingerprint ? 0x80000000u : 0u) | (expected == null ? 0u : 0x10000u);
+                uint share = expected != null ? 0u : fingerprint ? 1u : 7u;
+                using (var handle = CreateFileW(path, access, share, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
                 {
                     CacheHandleInfo info;
-                    DirectBasicInfo basic;
-                    if (!ReadCacheHandle(handle, path, out item, out info) || item.Directory ||
-                        !GetFileInformationByHandleEx(handle, 0 /* FileBasicInfo */, out basic, (uint)Marshal.SizeOf(typeof(DirectBasicInfo))) ||
-                        basic.Changed <= 0 || basic.Written != item.Written) return false;
-                    item.Changed = basic.Changed;
-                    if (expected == null) return true;
-                    if (!SameDuplicateIdentity(expected.Id, item.Id) || expected.Bytes != item.Bytes ||
-                        expected.Written != item.Written || expected.Changed != item.Changed || info.Links != 1 ||
-                        (info.Attributes & (uint)FileAttributes.ReadOnly) != 0) return false;
-                    byte delete = 1;
-                    return SetFileInformationByHandle(handle, 4 /* FileDispositionInfo */, ref delete, 1u);
+                    if (!ReadCacheHandle(handle, path, out item, out info) || item.Directory) return false;
+                    if (!fingerprint) return expected == null;
+                    if (expected != null && (!SameDuplicateIdentity(expected.Id, item.Id) || expected.Bytes != item.Bytes ||
+                        expected.Written != item.Written || info.Links != 1 ||
+                        (info.Attributes & (uint)FileAttributes.ReadOnly) != 0)) return false;
+                    using (var stream = new FileStream(handle, FileAccess.Read, 64 * 1024, false))
+                    using (var sha = SHA256.Create())
+                    {
+                        var buffer = new byte[64 * 1024];
+                        long read = 0;
+                        int count;
+                        while (true)
+                        {
+                            if (cancelled != null && cancelled()) return false;
+                            count = stream.Read(buffer, 0, buffer.Length);
+                            if (count == 0) break;
+                            read += count;
+                            if (read > item.Bytes) return false;
+                            sha.TransformBlock(buffer, 0, count, buffer, 0);
+                        }
+                        if (read != item.Bytes || (cancelled != null && cancelled())) return false;
+                        sha.TransformFinalBlock(new byte[0], 0, 0);
+                        item.DirectDigest = Convert.ToBase64String(sha.Hash);
+                        if (expected == null) return true;
+                        if (!StringComparer.Ordinal.Equals(expected.DirectDigest, item.DirectDigest) ||
+                            (cancelled != null && cancelled())) return false;
+                        byte delete = 1;
+                        return SetFileInformationByHandle(handle, 4 /* FileDispositionInfo */, ref delete, 1u);
+                    }
                 }
             }
             catch { return false; }

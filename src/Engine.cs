@@ -463,7 +463,7 @@ namespace Kemas
                     {
                         if (Cancel) break;
                         FileOps.CacheItem verified;
-                        if (f == null || !FileOps.TryReadDirectItem(f.FullName, out verified))
+                        if (f == null || !FileOps.TryReadDirectItem(f.FullName, out verified, snapshot != null, () => Cancel))
                         {
                             if (snapshot != null) locked++;
                             continue;
@@ -608,7 +608,7 @@ namespace Kemas
                     {
                         if (Cancel) break;
                         if (IsProtectedFile(item.Path)) continue;
-                        if (FileOps.DeleteDirectItem(item)) directRemoved += item.Bytes;
+                        if (FileOps.DeleteDirectItem(item, () => Cancel)) directRemoved += item.Bytes;
                         else locked++;
                     }
                 }
