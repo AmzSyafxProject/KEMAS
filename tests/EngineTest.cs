@@ -588,6 +588,14 @@ class T {
       Check(!emptyLateResult && File.Exists(emptyLateFile) && File.ReadAllBytes(emptyLateFile).SequenceEqual(differentBytes),
         "S01 native empty action refuses newly arrived synthetic file: "+emptyLateHook);
     }
+    var emptyNativeRoot=Path.Combine(root,"empty-native-control");
+    var emptyNativeDir=Path.Combine(emptyNativeRoot,"selected");
+    Directory.CreateDirectory(Path.Combine(emptyNativeDir,"nested"));
+    var emptyNativeRow=FileOps.FindEmptyFolderRows(emptyNativeRoot,()=>false).Single(x=>(string)x.Tag==emptyNativeDir);
+    emptyNativeRow.Sel=true;
+    Check(FileOps.RecycleEmptyFolderNative(emptyNativeRoot,emptyNativeRow,
+      message=>Console.WriteLine("INFO native empty control "+message)) && !Directory.Exists(emptyNativeDir) && Directory.Exists(emptyNativeRoot),
+      "S01 unchanged scanned empty tree recycles only selected directory using native guard");
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));

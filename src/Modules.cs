@@ -47,6 +47,8 @@ namespace Kemas
         // Snapshot of the two hashed files; never infer identity from their current paths.
         internal FileOps.DuplicateFileIdentity DuplicateFileId, DuplicateRetainedFileId;
         internal string DuplicateDigest;
+        internal string EmptyFolderScopePath, EmptyFolderSnapshotPath;
+        internal FileOps.DuplicateFileIdentity EmptyFolderScopeId, EmptyFolderId;
         public long Num;
         public string Glyph { get; set; }
         public Brush Tile { get; set; }
@@ -143,7 +145,7 @@ namespace Kemas
                 if ((flags & 0x80u) == 0 || item == IntPtr.Zero) { Failed = true; return AbortRecycle; }
                 if (ValidateBeforeDelete != null && !ValidateBeforeDelete())
                 {
-                    Diagnostic?.Invoke("PreDeleteItem rejected changed duplicate identity");
+                    Diagnostic?.Invoke("PreDeleteItem rejected changed guarded target");
                     Failed = true;
                     return AbortRecycle;
                 }
@@ -249,7 +251,7 @@ namespace Kemas
                 {
                     if (validate != null && !validate(path))
                     {
-                        diagnostic?.Invoke("Native duplicate identity changed before Shell item resolution");
+                        diagnostic?.Invoke("Native guarded target changed before Shell item resolution");
                         return false;
                     }
                     var iid = ShellItemGuid;
@@ -468,6 +470,47 @@ namespace Kemas
         // normal directory. Unknown, hidden, system or redirected entries
         // are not evidence that a tree is empty.
         const FileAttributes UnsafeEmptyDirectory = FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden;
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string fileName, uint access, uint share,
+            IntPtr securityAttributes, uint creation, uint flags, IntPtr template);
+        static bool TryEmptyDirectoryIdentity(string path, out DuplicateFileIdentity id)
+        {
+            id = default(DuplicateFileIdentity);
+            try
+            {
+                if (!PlainEmptyDirectory(path)) return false;
+                // READ_ATTRIBUTES, read/write/delete sharing, OPEN_EXISTING,
+                // BACKUP_SEMANTICS (directory) and OPEN_REPARSE_POINT (leaf).
+                using (var handle = CreateFileW(path, 0x80u, 0x7u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
+                    return !handle.IsInvalid && GetFileInformationByHandleEx(handle, FileIdInfo, out id,
+                        (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) && (id.FileIdLow != 0 || id.FileIdHigh != 0) &&
+                        PlainEmptyDirectory(path);
+            }
+            catch { return false; }
+        }
+        static string NormalizeEmptyPath(string path)
+        {
+            if (!HasDriveAbsolutePath(path)) return null;
+            var full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+            return HasDriveAbsolutePath(full) ? full : null;
+        }
+        static bool EmptyScopeAllows(string root, string path)
+        {
+            if (root == null || path == null || !path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                !PlainEmptyDirectory(root)) return false;
+            var parts = path.Substring(root.Length + 1).Split(Path.DirectorySeparatorChar);
+            if (parts.Length == 0 || StringComparer.OrdinalIgnoreCase.Equals(parts[0], "AppData") ||
+                parts[0].StartsWith(".", StringComparison.Ordinal)) return false;
+            var current = root;
+            foreach (var part in parts)
+            {
+                if (string.IsNullOrEmpty(part)) return false;
+                current = Path.Combine(current, part);
+                var attrs = File.GetAttributes(current);
+                if ((attrs & FileAttributes.Directory) == 0 || (attrs & UnsafeEmptyDirectory) != 0) return false;
+            }
+            return true;
+        }
         static bool PlainEmptyDirectory(string path)
         {
             // Walk ancestors from the drive root down, so a redirected
@@ -527,8 +570,9 @@ namespace Kemas
             if (!HasDriveAbsolutePath(root) || cancel == null || maxDirectories < 1 || maxRows < 1 || maxEntries < 1 || cancel()) return rows;
             try
             {
-                root = Path.GetFullPath(root);
-                if (!PlainEmptyDirectory(root)) return rows;
+                root = NormalizeEmptyPath(root);
+                DuplicateFileIdentity scopeIdentity;
+                if (root == null || !TryEmptyDirectoryIdentity(root, out scopeIdentity)) return rows;
                 var rootNode = new EmptyScanNode { Path = root };
                 var nodes = new List<EmptyScanNode> { rootNode };
                 var pending = new Stack<EmptyScanNode>();
@@ -580,26 +624,62 @@ namespace Kemas
                     if (node == rootNode || !node.Empty || (node.Parent != rootNode && node.Parent.Empty)) continue;
                     try
                     {
-                        if (!PlainEmptyDirectory(node.Path)) continue;
-                        var di = new DirectoryInfo(node.Path);
-                        rows.Add(new ModRow { C0 = di.Name, C1 = di.Parent.FullName, C2 = di.CreationTime.ToString("d MMM yyyy"), Tag = node.Path });
+                        var candidatePath = NormalizeEmptyPath(node.Path);
+                        DuplicateFileIdentity candidateIdentity;
+                        if (!EmptyScopeAllows(root, candidatePath) || !TryEmptyDirectoryIdentity(candidatePath, out candidateIdentity)) continue;
+                        var di = new DirectoryInfo(candidatePath);
+                        rows.Add(new ModRow { C0 = di.Name, C1 = di.Parent.FullName, C2 = di.CreationTime.ToString("d MMM yyyy"), Tag = candidatePath,
+                            EmptyFolderScopePath = root, EmptyFolderSnapshotPath = candidatePath,
+                            EmptyFolderScopeId = scopeIdentity, EmptyFolderId = candidateIdentity });
                     }
                     catch { } // Do not offer results whose metadata is unavailable.
                 }
-                return cancel() ? new List<ModRow>() : rows;
+                DuplicateFileIdentity currentScope;
+                return cancel() || !TryEmptyDirectoryIdentity(root, out currentScope) || !SameDuplicateIdentity(scopeIdentity, currentScope)
+                    ? new List<ModRow>() : rows;
             }
             catch { return new List<ModRow>(); }
         }
-        // RED: extract the existing action without adding scope or native
-        // revalidation yet; both UI and tests use this action entry point.
         internal static bool RecycleEmptyFolderNative(string root, ModRow row, Action<string> diagnostic = null)
         {
-            return RecycleEmptyFolder(root, row, paths => Recycle(paths, diagnostic));
+            return RecycleEmptyFolderCore(root, row, (paths, validate) => RecycleGuarded(paths, diagnostic, null, validate));
         }
+        // Non-destructive engine test seam, shares the same scope/identity checks.
         internal static bool RecycleEmptyFolder(string root, ModRow row, Func<IEnumerable<string>, bool> recycle)
         {
-            var path = row == null ? null : row.Tag as string;
-            return recycle != null && IsEmptyFolderTree(path, () => false) && recycle(new[] { path });
+            if (recycle == null) return false;
+            return RecycleEmptyFolderCore(root, row, (paths, validate) => recycle(paths));
+        }
+        static bool RecycleEmptyFolderCore(string root, ModRow row, Func<IEnumerable<string>, Func<string, bool>, bool> recycle)
+        {
+            if (row == null || !row.CanSelect || !row.Sel || recycle == null) return false;
+            try
+            {
+                root = NormalizeEmptyPath(root);
+                var path = NormalizeEmptyPath(row.Tag as string);
+                if (root == null || path == null || !StringComparer.OrdinalIgnoreCase.Equals(root, row.EmptyFolderScopePath) ||
+                    !StringComparer.OrdinalIgnoreCase.Equals(path, row.EmptyFolderSnapshotPath)) return false;
+                var expectedRoot = row.EmptyFolderScopeId;
+                var expectedPath = row.EmptyFolderId;
+                Func<string, bool> validate = candidate =>
+                {
+                    try
+                    {
+                        DuplicateFileIdentity scopeId, candidateId;
+                        return StringComparer.OrdinalIgnoreCase.Equals(candidate, path) &&
+                            EmptyScopeAllows(root, path) &&
+                            TryEmptyDirectoryIdentity(root, out scopeId) && SameDuplicateIdentity(expectedRoot, scopeId) &&
+                            TryEmptyDirectoryIdentity(path, out candidateId) && SameDuplicateIdentity(expectedPath, candidateId) &&
+                            IsEmptyFolderTree(path, () => false);
+                    }
+                    catch { return false; }
+                };
+                // Recheck at native parsing and PreDeleteItem as well as here.
+                // The final Shell move remains path-based, not atomic with
+                // these checks, so do not promise safety after that callback.
+                return validate(path) && recycle(new[] { path }, validate);
+            }
+            catch { return false; }
         }
         public static long DirSize(string dir)
         {
