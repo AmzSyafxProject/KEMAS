@@ -180,6 +180,21 @@ class T {
     snapshotBytes[0]=43; File.WriteAllBytes(snapshotOriginal,snapshotBytes); File.WriteAllBytes(snapshotCopy,snapshotBytes); recycleCalls=0;
     Check(!FileOps.RecycleDuplicate(snapshotRow,shellBoundary) && recycleCalls==0,
           "S01 equal-size matching contents changed on both paths after scan skips recycle");
+    // --- S01: a vanished target is a skipped action, not a successful recycle.
+    // Substitute only the native shell for mixed and valid requests. No actual
+    // recycle or delete is attempted on an existing file by these assertions.
+    var recycleFixture=Path.Combine(root,"recycle-request"); Directory.CreateDirectory(recycleFixture);
+    var recyclePresent=Path.Combine(recycleFixture,"present.bin"); File.WriteAllBytes(recyclePresent,sameBytes);
+    var recycleMissing=Path.Combine(recycleFixture,"missing.bin");
+    int nativeCalls=0; string[] nativePaths=null;
+    Func<List<string>,bool> nativeBoundary=items=>{ nativeCalls++; nativePaths=items.ToArray(); return true; };
+    Check(FileOps.RecycleWithShell(new[]{recyclePresent},nativeBoundary) && nativeCalls==1 &&
+          nativePaths.SequenceEqual(new[]{recyclePresent}), "S01 existing recycle request hands exact path to native boundary");
+    nativeCalls=0;
+    Check(!FileOps.Recycle(new[]{recycleMissing}), "S01 vanished single recycle target is not reported as success");
+    Check(!FileOps.RecycleWithShell(new[]{recyclePresent,recycleMissing},nativeBoundary) && nativeCalls==0 &&
+          File.Exists(recyclePresent), "S01 mixed missing recycle request skips entire request before native boundary");
+    Check(!FileOps.RecycleWithShell(new[]{recyclePresent},items=>false), "S01 native recycle failure is not reported as success");
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));

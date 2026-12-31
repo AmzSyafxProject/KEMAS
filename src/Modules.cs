@@ -65,8 +65,17 @@ namespace Kemas
         /// Moves files or folders to the Recycle Bin (can be restored from there).
         public static bool Recycle(IEnumerable<string> paths)
         {
+            return RecycleWithShell(paths, RecycleShell);
+        }
+        // Keep request validation testable without invoking destructive native operations.
+        internal static bool RecycleWithShell(IEnumerable<string> paths, Func<List<string>, bool> shell)
+        {
             var list = paths.Where(p => File.Exists(p) || Directory.Exists(p)).ToList();
             if (list.Count == 0) return true;
+            return shell(list);
+        }
+        static bool RecycleShell(List<string> list)
+        {
             var op = new SHFILEOPSTRUCT { wFunc = 3, pFrom = string.Join("\0", list) + "\0\0", fFlags = 0x40 | 0x10 | 0x4 | 0x400 };
             try { return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted; } catch { return false; }
         }
