@@ -442,21 +442,40 @@ namespace Kemas
 
         public long Measure(CleanTarget t)
         {
+            long directBytes;
+            return MeasureCore(t, null, out directBytes);
+        }
+        // Capture exactly the explicit files measured for this execution.
+        long MeasureCore(CleanTarget t, List<FileOps.CacheItem> snapshot, out long directBytes)
+        {
             long total = 0;
+            directBytes = 0;
             try
             {
                 if (t.CustomSize != null) total += t.CustomSize();
                 // temp folders: files from the last 24 h are kept by the clean, so they are not counted as junk either
                 var cutoff = SkipRecentTemp && (t.Key == "usertemp" || t.Key == "wintemp") ? DateTime.Now.AddHours(-24) : default(DateTime);
                 if (t.Folders != null) foreach (var p in t.Folders()) if (!string.IsNullOrEmpty(p)) total += TreeSize(p, cutoff);
-                if (t.Files != null) foreach (var f in t.Files())
+                if (t.Files != null)
                 {
-                    if (Cancel) break;
-                    FileInfo verified;
-                    if (TryDirectFile(f, out verified)) total += verified.Length;
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (var f in t.Files())
+                    {
+                        if (Cancel) break;
+                        FileOps.CacheItem verified;
+                        if (f == null || !FileOps.TryReadDirectItem(f.FullName, out verified))
+                        {
+                            if (snapshot != null) locked++;
+                            continue;
+                        }
+                        if (!seen.Add(verified.Path)) continue;
+                        directBytes += verified.Bytes;
+                        total += verified.Bytes;
+                        if (snapshot != null) snapshot.Add(verified);
+                    }
                 }
             }
-            catch { }
+            catch { if (snapshot != null) locked++; }
             return total;
         }
 
@@ -468,30 +487,6 @@ namespace Kemas
             try { for (var p = directory; p != null; p = p.Parent) if (IsLink(p)) return true; }
             catch { return true; }
             return false;
-        }
-        // Explicit file targets (logs, dumps, thumbnails) need the same ancestor
-        // protection as folder targets. Read fresh attributes from the root down,
-        // before touching a possibly redirected descendant.
-        static bool TryDirectFile(FileInfo supplied, out FileInfo verified)
-        {
-            verified = null;
-            try
-            {
-                if (supplied == null) return false;
-                var fresh = new FileInfo(supplied.FullName);
-                var parents = new Stack<DirectoryInfo>();
-                for (var p = fresh.Directory; p != null; p = p.Parent) parents.Push(p);
-                while (parents.Count != 0)
-                {
-                    var attr = parents.Pop().Attributes;
-                    if ((attr & FileAttributes.Directory) == 0 || (attr & FileAttributes.ReparsePoint) != 0) return false;
-                }
-                var attributes = fresh.Attributes;
-                if (!fresh.Exists || (attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return false;
-                verified = fresh;
-                return true;
-            }
-            catch { return false; }
         }
         bool TooRecent(FileSystemInfo f, bool isTemp)
         {
@@ -583,7 +578,9 @@ namespace Kemas
                 string why = null; try { why = t.Guard(); } catch { }
                 if (why != null) { r.State = ItemState.Skipped; r.Notes.Add(why); return r; }
             }
-            long before = Measure(t);
+            var directSnapshot = new List<FileOps.CacheItem>();
+            long directBefore, directRemoved = 0;
+            long before = MeasureCore(t, directSnapshot, out directBefore);
             if (Cancel) { r.State = ItemState.Skipped; return r; }
             long driveBefore = t.MeasureByDrive ? FreeSpace() : 0;
             bool isTemp = t.Key == "usertemp" || t.Key == "wintemp";
@@ -607,13 +604,12 @@ namespace Kemas
                 if (!Cancel && t.Files != null)
                 {
                     started = true;
-                    foreach (var f in t.Files())
+                    foreach (var item in directSnapshot)
                     {
                         if (Cancel) break;
-                        FileInfo verified;
-                        if (!TryDirectFile(f, out verified)) { locked++; continue; }
-                        if (IsProtectedFile(verified.FullName)) continue;
-                        try { verified.Delete(); } catch { locked++; }
+                        if (IsProtectedFile(item.Path)) continue;
+                        if (FileOps.DeleteDirectItem(item)) directRemoved += item.Bytes;
+                        else locked++;
                     }
                 }
             }
@@ -625,8 +621,10 @@ namespace Kemas
             }
             // Never interpret a cancelled measurement as zero remaining bytes.
             // A separate non-cancelled measuring instance does not reset this operation's cancellation flag.
-            t.Size = new Cleaner { SkipRecentTemp = SkipRecentTemp }.Measure(t);
-            r.Freed = Math.Max(0, before - t.Size);
+            long directAfter;
+            t.Size = new Cleaner { SkipRecentTemp = SkipRecentTemp }.MeasureCore(t, null, out directAfter);
+            // A vanished/replaced explicit file is not evidence that KEMAS removed it.
+            r.Freed = Math.Max(0, (before - directBefore) - (t.Size - directAfter)) + directRemoved;
             if (t.MeasureByDrive) { r.Freed = Math.Max(0, FreeSpace() - driveBefore); t.Size = 0; }
             r.Locked = locked;
             r.Scheduled = scheduled;

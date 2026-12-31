@@ -881,6 +881,57 @@ namespace Kemas
                 return ReadCacheHandle(handle, path, out item, out info);
             }
         }
+        // Explicit Cleaner files have known providers but no cache-root naming
+        // convention. Pin their plain ancestors root-first, including hidden
+        // directories such as AppData, then inspect the leaf without following it.
+        internal static bool TryReadDirectItem(string path, out CacheItem item)
+        {
+            return AccessDirectItem(path, null, out item);
+        }
+        internal static bool DeleteDirectItem(CacheItem expected)
+        {
+            CacheItem ignored;
+            return expected != null && AccessDirectItem(expected.Path, expected, out ignored);
+        }
+        static bool AccessDirectItem(string path, CacheItem expected, out CacheItem item)
+        {
+            item = null;
+            var held = new List<Microsoft.Win32.SafeHandles.SafeFileHandle>();
+            try
+            {
+                if (!HasDriveAbsolutePath(path)) return false;
+                path = Path.GetFullPath(path);
+                var parents = new Stack<string>();
+                for (var parent = Path.GetDirectoryName(path); !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
+                    parents.Push(parent);
+                if (parents.Count == 0) return false;
+                while (parents.Count != 0)
+                {
+                    var handle = CreateFileW(parents.Pop(), 0x80u, 0x3u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero);
+                    held.Add(handle);
+                    CacheHandleInfo info;
+                    if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info) ||
+                        (info.Attributes & (uint)FileAttributes.Directory) == 0 ||
+                        (info.Attributes & (uint)FileAttributes.ReparsePoint) != 0) return false;
+                }
+                // DELETE only for an already measured file. Exclusive access
+                // prevents concurrent writes/renames while this handle is checked.
+                using (var handle = CreateFileW(path, expected == null ? 0x80u : 0x10080u,
+                    expected == null ? 0x7u : 0u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
+                {
+                    CacheHandleInfo info;
+                    if (!ReadCacheHandle(handle, path, out item, out info) || item.Directory) return false;
+                    if (expected == null) return true;
+                    if (!SameDuplicateIdentity(expected.Id, item.Id) || expected.Bytes != item.Bytes ||
+                        expected.Written != item.Written || info.Links != 1 ||
+                        (info.Attributes & (uint)FileAttributes.ReadOnly) != 0) return false;
+                    byte delete = 1;
+                    return SetFileInformationByHandle(handle, 4 /* FileDispositionInfo */, ref delete, 1u);
+                }
+            }
+            catch { return false; }
+            finally { foreach (var handle in held) handle.Dispose(); }
+        }
         static bool TryCacheTree(string root, out List<CacheItem> entries)
         {
             entries = new List<CacheItem>();
