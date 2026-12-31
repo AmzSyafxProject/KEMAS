@@ -348,6 +348,71 @@ class T {
             : !raceParkedCandidate && File.Exists(raceReplacement) && File.ReadAllBytes(raceReplacement).SequenceEqual(differentBytes),
             "S01 native duplicate recycle must never remove unrelated replacement during shell handoff: "+raceHook);
     }
+    // Ancestor substitution: replace the directory of an already verified
+    // candidate with another ordinary directory or a junction. The unrelated
+    // target and retained original are separate, isolated synthetic files.
+    foreach (var ancestorHook in new[]{"SetOperationFlags hr=0x","PreDeleteItem flags=0x"})
+    foreach (bool ancestorJunction in new[]{false,true}) {
+      var ancestorFixture=Path.Combine(recycleFixture,"ancestor-race-"+Guid.NewGuid().ToString("N"));
+      Directory.CreateDirectory(ancestorFixture);
+      var ancestorOriginal=Path.Combine(ancestorFixture,"oldest.bin");
+      var ancestorLive=Path.Combine(ancestorFixture,"live");
+      var ancestorParked=Path.Combine(ancestorFixture,"parked");
+      var ancestorOther=Path.Combine(ancestorFixture,"unrelated");
+      Directory.CreateDirectory(ancestorLive); Directory.CreateDirectory(ancestorOther);
+      var ancestorCandidate=Path.Combine(ancestorLive,"duplicate.bin");
+      var ancestorReplacement=Path.Combine(ancestorOther,"duplicate.bin");
+      var ancestorParkedFile=Path.Combine(ancestorParked,"duplicate.bin");
+      File.WriteAllBytes(ancestorOriginal,sameBytes);
+      File.WriteAllBytes(ancestorCandidate,sameBytes);
+      File.WriteAllBytes(ancestorReplacement,differentBytes);
+      File.SetLastWriteTimeUtc(ancestorOriginal,DateTime.UtcNow.AddDays(-2));
+      File.SetLastWriteTimeUtc(ancestorCandidate,DateTime.UtcNow.AddDays(-1));
+      var ancestorRow=scannedAction(ancestorOriginal,ancestorCandidate);
+      bool ancestorAttempted=false,ancestorMoved=false,ancestorSwapped=false;
+      string ancestorCase=ancestorHook+(ancestorJunction?" junction":" ordinary directory");
+      try {
+        var ancestorResult=FileOps.RecycleDuplicateNative(ancestorRow,message=>{
+          Console.WriteLine("INFO native ancestor race "+message);
+          if (ancestorAttempted || !message.StartsWith(ancestorHook,StringComparison.Ordinal)) return;
+          ancestorAttempted=true;
+          try {
+            Directory.Move(ancestorLive,ancestorParked);
+            ancestorMoved=true;
+            if (ancestorJunction) {
+              using (var junctionProcess=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+                "/d /c mklink /J \""+ancestorLive+"\" \""+ancestorOther+"\"") { UseShellExecute=false, CreateNoWindow=true })) {
+                junctionProcess.WaitForExit();
+                ancestorSwapped=junctionProcess.ExitCode==0 && Directory.Exists(ancestorLive) &&
+                  (File.GetAttributes(ancestorLive)&FileAttributes.ReparsePoint)!=0;
+              }
+            } else {
+              Directory.Move(ancestorOther,ancestorLive);
+              ancestorSwapped=true;
+            }
+          } catch (IOException ex) {
+            Console.WriteLine("INFO native ancestor race rename hr=0x"+ex.HResult.ToString("X8"));
+          } catch (UnauthorizedAccessException ex) {
+            Console.WriteLine("INFO native ancestor race rename hr=0x"+ex.HResult.ToString("X8"));
+          }
+        });
+        Console.WriteLine("INFO native ancestor race case="+ancestorCase+", attempted="+ancestorAttempted+
+          ", parked="+ancestorMoved+", substituted="+ancestorSwapped+", result="+ancestorResult);
+        Check(ancestorAttempted && (!ancestorMoved || ancestorSwapped),
+          "S01 ancestor race reaches native handoff and completes substitution if rename allowed: "+ancestorCase);
+        Check(File.Exists(ancestorOriginal) && File.ReadAllBytes(ancestorOriginal).SequenceEqual(sameBytes),
+          "S01 ancestor race retains verified original bytes: "+ancestorCase);
+        var unrelatedCurrent=ancestorSwapped && !ancestorJunction ? ancestorCandidate : ancestorReplacement;
+        Check(File.Exists(unrelatedCurrent) && File.ReadAllBytes(unrelatedCurrent).SequenceEqual(differentBytes) &&
+          (ancestorSwapped ? !ancestorResult && File.Exists(ancestorParkedFile) &&
+            File.ReadAllBytes(ancestorParkedFile).SequenceEqual(sameBytes) : !ancestorMoved),
+          "S01 native ancestor substitution never recycles unrelated file: "+ancestorCase);
+      } finally {
+        // Delete only a created junction itself, never recursively follow it.
+        if (Directory.Exists(ancestorLive) && (File.GetAttributes(ancestorLive)&FileAttributes.ReparsePoint)!=0)
+          Directory.Delete(ancestorLive,false);
+      }
+    }
     // Native end-to-end duplicate groups: actual scanner, real bulk selection
     // requests (including the retained row), validated action and Windows
     // recycle-only adapter. Every input is a fresh isolated synthetic file.
