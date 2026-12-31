@@ -235,7 +235,7 @@ class T {
     // PostDeleteItem callback to report a newly created Recycle Bin item.
     var actualRecyclePath=Path.Combine(recycleFixture,"native-recycle-"+Guid.NewGuid().ToString("N")+".bin");
     File.WriteAllBytes(actualRecyclePath,sameBytes);
-    var actualRecycleResult=FileOps.Recycle(new[]{actualRecyclePath});
+    var actualRecycleResult=FileOps.Recycle(new[]{actualRecyclePath},message=>Console.WriteLine("INFO native recycle "+message));
     Console.WriteLine("INFO native recycle result="+actualRecycleResult+", fixture remains="+File.Exists(actualRecyclePath));
     Check(actualRecycleResult && !File.Exists(actualRecyclePath),
           "S01 actual Windows shell reports recycled item and removes synthetic source");

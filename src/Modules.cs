@@ -123,8 +123,9 @@ namespace Kemas
         {
             internal int Recycled;
             internal bool Failed;
+            internal Action<string> Diagnostic;
             public int StartOperations() { return 0; }
-            public int FinishOperations(int result) { if (result < 0) Failed = true; return 0; }
+            public int FinishOperations(int result) { Diagnostic?.Invoke("FinishOperations hr=0x" + result.ToString("X8")); if (result < 0) Failed = true; return 0; }
             public int PreRenameItem(uint flags, IntPtr item, IntPtr name) { return AbortRecycle; }
             public int PostRenameItem(uint flags, IntPtr item, IntPtr name, int result, IntPtr created) { return AbortRecycle; }
             public int PreMoveItem(uint flags, IntPtr item, IntPtr destination, IntPtr name) { return AbortRecycle; }
@@ -133,12 +134,14 @@ namespace Kemas
             public int PostCopyItem(uint flags, IntPtr item, IntPtr destination, IntPtr name, int result, IntPtr created) { return AbortRecycle; }
             public int PreDeleteItem(uint flags, IntPtr item)
             {
+                Diagnostic?.Invoke("PreDeleteItem flags=0x" + flags.ToString("X8") + ", item=" + (item != IntPtr.Zero));
                 // TSF_DELETE_RECYCLE_IF_POSSIBLE is required in addition to FOFX_RECYCLEONDELETE.
                 if ((flags & 0x80u) == 0 || item == IntPtr.Zero) { Failed = true; return AbortRecycle; }
                 return 0;
             }
             public int PostDeleteItem(uint flags, IntPtr item, int result, IntPtr created)
             {
+                Diagnostic?.Invoke("PostDeleteItem flags=0x" + flags.ToString("X8") + ", hr=0x" + result.ToString("X8") + ", created=" + (created != IntPtr.Zero));
                 // Microsoft documents created as the newly recycled Shell item,
                 // and NULL for a permanent deletion. Never claim the latter as success.
                 if (result != 0 || created == IntPtr.Zero) { Failed = true; return AbortRecycle; }
@@ -155,7 +158,12 @@ namespace Kemas
         /// Moves files or folders to the Recycle Bin (can be restored from there).
         public static bool Recycle(IEnumerable<string> paths)
         {
-            return RecycleWithNative(paths, RecycleShell);
+            return Recycle(paths, null);
+        }
+        // Opt-in, path-free diagnostics for native shell failure investigation.
+        internal static bool Recycle(IEnumerable<string> paths, Action<string> diagnostic)
+        {
+            return RecycleWithNative(paths, (list, flags) => RecycleShell(list, flags, diagnostic));
         }
         // The native adapter consumes the exact operation flags and validated request.
         internal static bool RecycleWithNative(IEnumerable<string> paths, Func<List<string>, uint, bool> native)
@@ -181,15 +189,15 @@ namespace Kemas
                 ((path[0] >= 'A' && path[0] <= 'Z') || (path[0] >= 'a' && path[0] <= 'z')) &&
                 path[1] == ':' && path[2] == Path.DirectorySeparatorChar;
         }
-        static bool RecycleShell(List<string> list, uint flags)
+        static bool RecycleShell(List<string> list, uint flags, Action<string> diagnostic)
         {
             try
             {
                 // The file table runs on a worker; create the COM operation on an STA.
                 if (System.Threading.Thread.CurrentThread.GetApartmentState() == System.Threading.ApartmentState.STA)
-                    return RecycleOnSta(list, flags);
+                    return RecycleOnSta(list, flags, diagnostic);
                 bool result = false;
-                var thread = new System.Threading.Thread(() => { try { result = RecycleOnSta(list, flags); } catch { result = false; } });
+                var thread = new System.Threading.Thread(() => { try { result = RecycleOnSta(list, flags, diagnostic); } catch { result = false; } });
                 thread.SetApartmentState(System.Threading.ApartmentState.STA);
                 thread.Start(); thread.Join();
                 return result;
@@ -197,7 +205,7 @@ namespace Kemas
             catch { return false; }
         }
 
-        static bool RecycleOnSta(List<string> list, uint flags)
+        static bool RecycleOnSta(List<string> list, uint flags, Action<string> diagnostic)
         {
             IRecycleFileOperation operation = null;
             var items = new List<IntPtr>();
@@ -205,28 +213,36 @@ namespace Kemas
             try
             {
                 operation = (IRecycleFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(FileOperationClass, true));
-                if (operation.SetOperationFlags(flags) != 0) return false;
+                int flagStatus = operation.SetOperationFlags(flags);
+                diagnostic?.Invoke("SetOperationFlags hr=0x" + flagStatus.ToString("X8"));
+                if (flagStatus != 0) return false;
                 foreach (var path in list)
                 {
                     var iid = ShellItemGuid;
                     IntPtr item;
-                    if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out item) != 0 || item == IntPtr.Zero)
+                    int itemStatus = SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out item);
+                    diagnostic?.Invoke("SHCreateItemFromParsingName hr=0x" + itemStatus.ToString("X8"));
+                    if (itemStatus != 0 || item == IntPtr.Zero)
                     {
                         if (item != IntPtr.Zero) Marshal.Release(item);
                         return false;
                     }
                     items.Add(item);
-                    var sink = new RecycleProgressSink();
+                    var sink = new RecycleProgressSink { Diagnostic = diagnostic };
                     sinks.Add(sink);
-                    if (operation.DeleteItem(item, sink) != 0) return false;
+                    int queued = operation.DeleteItem(item, sink);
+                    diagnostic?.Invoke("DeleteItem queue hr=0x" + queued.ToString("X8"));
+                    if (queued != 0) return false;
                 }
                 int performed = operation.PerformOperations();
                 bool aborted;
                 int abortStatus = operation.GetAnyOperationsAborted(out aborted);
+                diagnostic?.Invoke("PerformOperations hr=0x" + performed.ToString("X8") + ", abort query hr=0x" + abortStatus.ToString("X8") + ", aborted=" + aborted);
+                foreach (var sink in sinks) diagnostic?.Invoke("Sink result recycled=" + sink.Recycled + ", failed=" + sink.Failed);
                 return performed == 0 && abortStatus == 0 && !aborted &&
                     sinks.All(sink => !sink.Failed && sink.Recycled == 1);
             }
-            catch { return false; } // No fallback to a permanent deletion API.
+            catch (Exception ex) { diagnostic?.Invoke("Recycle adapter exception hr=0x" + ex.HResult.ToString("X8")); return false; } // No fallback to permanent deletion.
             finally
             {
                 try { if (operation != null) Marshal.FinalReleaseComObject(operation); }
