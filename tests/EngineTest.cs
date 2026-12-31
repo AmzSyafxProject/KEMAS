@@ -864,6 +864,34 @@ class T {
       File.Exists(directProtected) && File.ReadAllText(directProtected)=="direct marker",
       "K-04 direct file under redirected ancestor is refused and marker survives");
     if (Directory.Exists(link)) Directory.Delete(link);
+    // K-04: preparation occurs after measurement, before explicit file deletion.
+    foreach (var directCase in new[]{"replace","modify","missing","late"})
+    {
+      var actionDir=Path.Combine(root,"direct-action-"+directCase);
+      Directory.CreateDirectory(actionDir);
+      var actionPath=Path.Combine(actionDir,"target.log");
+      var oldPath=Path.Combine(actionDir,"original.keep");
+      var latePath=Path.Combine(actionDir,"late.log");
+      File.WriteAllText(actionPath,"before");
+      var directActionTarget=new CleanTarget { Key="fixture",
+        Files=()=> Directory.GetFiles(actionDir,"*.log").Select(p=>new FileInfo(p)),
+        Before=()=> {
+          if (directCase=="replace") { File.Move(actionPath,oldPath); File.WriteAllText(actionPath,"newest"); }
+          if (directCase=="modify") { File.WriteAllText(actionPath,"newest"); File.SetLastWriteTimeUtc(actionPath,DateTime.UtcNow.AddHours(-2)); }
+          if (directCase=="missing") File.Move(actionPath,oldPath);
+          if (directCase=="late") File.WriteAllText(latePath,"newest");
+        }
+      };
+      var directActionResult=new Cleaner().Clean(directActionTarget);
+      if (directCase=="late")
+        Check(!File.Exists(actionPath) && File.Exists(latePath) && File.ReadAllText(latePath)=="newest" &&
+          directActionResult.Freed==6,"K-04 explicit action cleans measured file only, leaves late provider entry");
+      else
+        Check(directActionResult.State!=ItemState.Done && directActionResult.Freed==0 &&
+          (directCase=="missing" || (File.Exists(actionPath) && File.ReadAllText(actionPath)=="newest")) &&
+          (directCase=="modify" || (File.Exists(oldPath) && File.ReadAllText(oldPath)=="before")),
+          "K-04 explicit action refuses changed measured entry: "+directCase);
+    }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
