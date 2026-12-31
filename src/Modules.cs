@@ -723,46 +723,109 @@ namespace Kemas
             }
             return false;
         }
-        internal static List<Tuple<string, string>> DiscoverDeepCaches(IEnumerable<string> roots, Func<bool> cancel, int maxEntries = 100000)
+        // Discovery is read-only; validate every path component before
+        // enumerating a directory. The supplied scope itself is not a candidate.
+        static bool CacheDiscoveryDirectory(string scope, string path)
         {
-            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "Cache", "Code Cache", "GPUCache", "CachedData", "ShaderCache", "GrShaderCache", "Service Worker\\CacheStorage", "DawnCache", "INetCache" };
-            var res = new List<Tuple<string, string>>();
-            foreach (var root in roots)
-            {
-                string[] apps; try { apps = Directory.GetDirectories(root); } catch { continue; }
-                foreach (var app in apps)
-                {
-                    var an = Path.GetFileName(app);
-                    if (an.Equals("Temp", StringComparison.OrdinalIgnoreCase) || an.Equals("Packages", StringComparison.OrdinalIgnoreCase)) continue;
-                    var stack = new Stack<Tuple<string, int>>(); stack.Push(Tuple.Create(app, 0));
-                    while (stack.Count > 0)
-                    {
-                        var t = stack.Pop(); string[] subs; try { subs = Directory.GetDirectories(t.Item1); } catch { continue; }
-                        foreach (var s in subs)
-                        {
-                            var n = Path.GetFileName(s);
-                            if (names.Contains(n)) res.Add(Tuple.Create(an, s));
-                            else if (t.Item2 < 4) stack.Push(Tuple.Create(s, t.Item2 + 1));
-                        }
-                    }
-                }
-            }
-            return res;
-        }
-
-        internal static List<string> DiscoverBrowserCaches(string browserRoot, IEnumerable<string> roots, Func<bool> cancel, int maxEntries = 100000)
-        {
-            var dirs = new List<string>();
-            if (!Directory.Exists(browserRoot)) return dirs;
             try
             {
-                foreach (var prof in Directory.GetDirectories(browserRoot))
-                    foreach (var c in new[] { "Cache", "Code Cache", "GPUCache", "cache2", "Service Worker\\CacheStorage" })
-                    { var p = Path.Combine(prof, c); if (Directory.Exists(p)) dirs.Add(p); }
-                foreach (var c in new[] { "Cache", "Code Cache", "GPUCache" }) { var p = Path.Combine(browserRoot, c); if (Directory.Exists(p)) dirs.Add(p); }
+                if (scope == null || path == null || !PlainEmptyDirectory(scope)) return false;
+                if (StringComparer.OrdinalIgnoreCase.Equals(scope, path)) return true;
+                if (!path.StartsWith(scope + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
+                var parts = path.Substring(scope.Length + 1).Split(Path.DirectorySeparatorChar);
+                if (parts.Length == 0 || StringComparer.OrdinalIgnoreCase.Equals(parts[0], "Temp") ||
+                    StringComparer.OrdinalIgnoreCase.Equals(parts[0], "Packages")) return false;
+                var current = scope;
+                foreach (var name in parts)
+                {
+                    current = Path.Combine(current, name);
+                    if (!PlainEmptyDirectory(current)) return false;
+                }
+                return true;
             }
-            catch { }
-            return dirs.Distinct().ToList();
+            catch { return false; }
+        }
+        static bool IsDeepCacheLeaf(string path)
+        {
+            var name = Path.GetFileName(path);
+            return (CacheLeafNames.Contains(name) && !StringComparer.OrdinalIgnoreCase.Equals(name, "cache2")) ||
+                (StringComparer.OrdinalIgnoreCase.Equals(name, "CacheStorage") &&
+                 StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileName(Path.GetDirectoryName(path)), "Service Worker"));
+        }
+        internal static List<Tuple<string, string>> DiscoverDeepCaches(IEnumerable<string> roots, Func<bool> cancel, int maxEntries = 100000)
+        {
+            var result = new List<Tuple<string, string>>();
+            if (roots == null || cancel == null || maxEntries < 1 || cancel()) return result;
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var offered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int examined = 0;
+            foreach (var supplied in roots)
+            {
+                if (cancel()) return new List<Tuple<string, string>>();
+                string scope;
+                try { scope = NormalizeEmptyPath(supplied); } catch { continue; }
+                if (!CacheDiscoveryDirectory(scope, scope)) continue;
+                // Depth 0 = scope itself; preserve the former app traversal depth.
+                var pending = new Stack<Tuple<string, int, string>>();
+                pending.Push(Tuple.Create(scope, 0, ""));
+                while (pending.Count > 0)
+                {
+                    if (cancel()) return new List<Tuple<string, string>>();
+                    var current = pending.Pop();
+                    if (!visited.Add(current.Item1) || !CacheDiscoveryDirectory(scope, current.Item1)) continue;
+                    try
+                    {
+                        foreach (var entry in Directory.EnumerateFileSystemEntries(current.Item1))
+                        {
+                            if (cancel() || examined >= maxEntries) return new List<Tuple<string, string>>();
+                            examined++;
+                            if (!CacheDiscoveryDirectory(scope, entry)) continue;
+                            var app = current.Item2 == 0 ? Path.GetFileName(entry) : current.Item3;
+                            if (current.Item2 > 0 && IsDeepCacheLeaf(entry))
+                            {
+                                if (CacheScopeAllows(entry, new[]{scope}) && offered.Add(entry)) result.Add(Tuple.Create(app, entry));
+                            }
+                            else if (current.Item2 < 5) pending.Push(Tuple.Create(entry, current.Item2 + 1, app));
+                        }
+                    }
+                    catch { } // Skip inaccessible branches, not their checks.
+                }
+            }
+            return cancel() ? new List<Tuple<string, string>>() : result;
+        }
+        internal static List<string> DiscoverBrowserCaches(string browserRoot, IEnumerable<string> roots, Func<bool> cancel, int maxEntries = 100000)
+        {
+            var result = new List<string>();
+            if (roots == null || cancel == null || maxEntries < 1 || cancel()) return result;
+            try
+            {
+                browserRoot = NormalizeEmptyPath(browserRoot);
+                var scopes = roots.Select(NormalizeEmptyPath).Where(x => x != null).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                var scope = scopes.FirstOrDefault(x => !StringComparer.OrdinalIgnoreCase.Equals(x, browserRoot) &&
+                    CacheDiscoveryDirectory(x, browserRoot));
+                if (scope == null) return result;
+                var offered = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int examined = 0;
+                Func<string, bool> offer = path =>
+                {
+                    if (cancel() || examined >= maxEntries) return false;
+                    examined++;
+                    if (CacheDiscoveryDirectory(scope, path) && CacheScopeAllows(path, new[]{scope}) && offered.Add(path)) result.Add(path);
+                    return true;
+                };
+                foreach (var profile in Directory.EnumerateFileSystemEntries(browserRoot))
+                {
+                    if (cancel() || examined >= maxEntries) return new List<string>();
+                    examined++;
+                    if (!CacheDiscoveryDirectory(scope, profile)) continue;
+                    foreach (var name in new[] { "Cache", "Code Cache", "GPUCache", "cache2", "Service Worker\\CacheStorage" })
+                        if (!offer(Path.Combine(profile, name))) return new List<string>();
+                }
+                foreach (var name in new[] { "Cache", "Code Cache", "GPUCache" })
+                    if (!offer(Path.Combine(browserRoot, name))) return new List<string>();
+                return cancel() ? new List<string>() : result;
+            }
+            catch { return new List<string>(); }
         }
         sealed class CacheItem
         {
