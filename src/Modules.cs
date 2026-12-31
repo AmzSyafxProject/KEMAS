@@ -512,6 +512,25 @@ namespace Kemas
             }
             catch { return false; }
         }
+        // RED extraction: preserves the current outer scan behavior.
+        internal static List<ModRow> FindEmptyFolderRows(string root, Func<bool> cancel, int maxDirectories = 10000, int maxRows = 2000, int maxEntries = 100000)
+        {
+            var rows = new List<ModRow>();
+            var dirs = new Stack<string>(); dirs.Push(root);
+            while (dirs.Count > 0 && !cancel() && rows.Count < maxRows)
+            {
+                var d = dirs.Pop(); string[] subs;
+                try { subs = Directory.GetDirectories(d); } catch { continue; }
+                foreach (var s in subs)
+                {
+                    DirectoryInfo di; try { di = new DirectoryInfo(s); if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden)) != 0) continue; } catch { continue; }
+                    if (d == root && (di.Name == "AppData" || di.Name.StartsWith("."))) continue;
+                    if (IsEmptyFolderTree(s, cancel)) rows.Add(new ModRow { C0 = di.Name, C1 = di.Parent.FullName, C2 = di.CreationTime.ToString("d MMM yyyy"), Tag = s });
+                    else dirs.Push(s);
+                }
+            }
+            return rows;
+        }
         public static long DirSize(string dir)
         {
             long n = 0;
@@ -1077,25 +1096,7 @@ namespace Kemas
             FileTable("Empty", Tx("Folders in your personal folders that contain no files at all. System and app folders are skipped.", "Folder peribadi yang langsung tiada fail. Folder sistem dan apps dilangkau."),
                 Tx("Looking for empty folders...", "Mencari folder kosong..."),
                 new[] { Tx("Folder", "Folder") + "|2", Tx("Location", "Lokasi") + "|5", Tx("Created", "Dicipta") },
-                cancel =>
-                {
-                    var rows = new List<ModRow>();
-                    var root = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-                    var dirs = new Stack<string>(); dirs.Push(root);
-                    while (dirs.Count > 0 && !cancel() && rows.Count < 2000)
-                    {
-                        var d = dirs.Pop(); string[] subs;
-                        try { subs = Directory.GetDirectories(d); } catch { continue; }
-                        foreach (var s in subs)
-                        {
-                            DirectoryInfo di; try { di = new DirectoryInfo(s); if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden)) != 0) continue; } catch { continue; }
-                            if (d == root && (di.Name == "AppData" || di.Name.StartsWith("."))) continue;
-                            if (FileOps.IsEmptyFolderTree(s, cancel)) rows.Add(new ModRow { C0 = di.Name, C1 = di.Parent.FullName, C2 = di.CreationTime.ToString("d MMM yyyy"), Tag = s });
-                            else dirs.Push(s);
-                        }
-                    }
-                    return rows;
-                }, Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} empty folders to the Recycle Bin?", "Pindahkan {0} folder kosong ke Tong Kitar Semula?"),
+                cancel => FileOps.FindEmptyFolderRows(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), cancel), Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} empty folders to the Recycle Bin?", "Pindahkan {0} folder kosong ke Tong Kitar Semula?"),
                 sel => sel.Count(r => { var p = (string)r.Tag; return FileOps.IsEmptyFolderTree(p, () => false) && FileOps.Recycle(new[] { p }); }));
         }
 

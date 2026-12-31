@@ -483,6 +483,45 @@ class T {
     } finally {
       if (Directory.Exists(emptyLink) && (File.GetAttributes(emptyLink)&FileAttributes.ReparsePoint)!=0) Directory.Delete(emptyLink,false);
     }
+    // S01 RED: exercise the actual outer scanner with a synthetic profile
+    // root, not the current Windows user's personal folders.
+    var emptyScanRoot=Path.Combine(root,"empty-scan-profile");
+    Directory.CreateDirectory(emptyScanRoot);
+    var emptyScanPlain=Path.Combine(emptyScanRoot,"ordinary");
+    var emptyScanNested=Path.Combine(emptyScanPlain,"nested");
+    var emptyScanParent=Path.Combine(emptyScanRoot,"mixed");
+    var emptyScanSibling=Path.Combine(emptyScanParent,"empty-child");
+    Directory.CreateDirectory(emptyScanNested); Directory.CreateDirectory(emptyScanSibling);
+    File.WriteAllText(Path.Combine(emptyScanParent,"keep.txt"),"synthetic");
+    var emptyScanAppData=Path.Combine(emptyScanRoot,"appdata");
+    var emptyScanDot=Path.Combine(emptyScanRoot,".settings");
+    Directory.CreateDirectory(emptyScanAppData); Directory.CreateDirectory(emptyScanDot);
+    var emptyScanRows=FileOps.FindEmptyFolderRows(emptyScanRoot,()=>false);
+    Check(emptyScanRows.Any(x=>(string)x.Tag==emptyScanPlain) &&
+          emptyScanRows.Any(x=>(string)x.Tag==emptyScanSibling) &&
+          !emptyScanRows.Any(x=>(string)x.Tag==emptyScanNested || (string)x.Tag==emptyScanParent || (string)x.Tag==emptyScanRoot),
+          "S01 outer empty scan returns topmost eligible trees and safe empty siblings only");
+    Check(!emptyScanRows.Any(x=>(string)x.Tag==emptyScanAppData || (string)x.Tag==emptyScanDot),
+          "S01 outer empty scan excludes case-insensitive AppData and dot directories");
+    var emptyScanBudget=Path.Combine(root,"empty-scan-budget");
+    Directory.CreateDirectory(emptyScanBudget);
+    for (int scanIndex=0;scanIndex<4;scanIndex++) Directory.CreateDirectory(Path.Combine(emptyScanBudget,"child-"+scanIndex));
+    Check(FileOps.FindEmptyFolderRows(emptyScanBudget,()=>false,100,1,100).Count==1,
+          "S01 outer empty scan enforces row cap inside sibling enumeration");
+    Check(FileOps.FindEmptyFolderRows(emptyScanBudget,()=>false,1,100,100).Count==0,
+          "S01 outer empty scan fails closed on directory budget");
+    Check(FileOps.FindEmptyFolderRows(emptyScanBudget,()=>false,100,100,1).Count==0,
+          "S01 outer empty scan fails closed on entry budget");
+    int emptyScanCancelChecks=0;
+    Check(FileOps.FindEmptyFolderRows(emptyScanBudget,()=>++emptyScanCancelChecks>=4).Count==0 && emptyScanCancelChecks>=4,
+          "S01 outer empty scan discards results when cancelled during traversal");
+    var emptyScanHidden=Path.Combine(root,"hidden-scan-root");
+    Directory.CreateDirectory(Path.Combine(emptyScanHidden,"child"));
+    File.SetAttributes(emptyScanHidden,File.GetAttributes(emptyScanHidden)|FileAttributes.Hidden);
+    try {
+      Check(FileOps.FindEmptyFolderRows(emptyScanHidden,()=>false).Count==0,
+            "S01 outer empty scan refuses a hidden source root");
+    } finally { File.SetAttributes(emptyScanHidden,File.GetAttributes(emptyScanHidden)&~FileAttributes.Hidden); }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));
