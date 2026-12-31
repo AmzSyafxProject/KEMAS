@@ -779,6 +779,32 @@ class T {
         (snapshotCase!="late" || File.Exists(Path.Combine(snapDir,"new.bin"))),
         "S01 cache snapshot rejects changed or unauthorized action and preserves fixture: "+snapshotCase);
     }
+    // Additional actual handle controls for the selected-snapshot path.
+    var snapshotLinkDir=Path.Combine(cacheSnapshotScope,"HardlinkApp","Cache");
+    Directory.CreateDirectory(snapshotLinkDir);
+    var snapshotLinkSource=Path.Combine(root,"snapshot-link-source.bin");
+    var snapshotLinkFile=Path.Combine(snapshotLinkDir,"alias.bin");
+    File.WriteAllText(snapshotLinkSource,"outside");
+    using (var snapshotLinkProc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+      "/d /c mklink /H \""+snapshotLinkFile+"\" \""+snapshotLinkSource+"\"") { UseShellExecute=false, CreateNoWindow=true })) {
+      snapshotLinkProc.WaitForExit();
+      Check(snapshotLinkProc.ExitCode==0 && File.Exists(snapshotLinkFile),"S01 synthetic cache hardlink created");
+    }
+    var snapshotLinkRow=FileOps.CreateCacheRow(snapshotLinkDir,new[]{cacheSnapshotScope});
+    snapshotLinkRow.Sel=true;
+    Check(FileOps.CleanCacheRow(snapshotLinkRow,new[]{cacheSnapshotScope})==0 &&
+      File.Exists(snapshotLinkFile) && File.ReadAllText(snapshotLinkSource)=="outside",
+      "S01 selected cache snapshot leaves multiply-linked file and unrelated bytes intact");
+    var snapshotLockedDir=Path.Combine(cacheSnapshotScope,"LockedApp","Cache");
+    Directory.CreateDirectory(snapshotLockedDir);
+    var snapshotLockedFile=Path.Combine(snapshotLockedDir,"locked.bin");
+    File.WriteAllText(snapshotLockedFile,"locked");
+    var snapshotLockedRow=FileOps.CreateCacheRow(snapshotLockedDir,new[]{cacheSnapshotScope});
+    snapshotLockedRow.Sel=true;
+    using (var snapshotLockedHandle=new FileStream(snapshotLockedFile,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)) {
+      Check(FileOps.CleanCacheRow(snapshotLockedRow,new[]{cacheSnapshotScope})==0 && File.Exists(snapshotLockedFile),
+        "S01 selected cache snapshot leaves locked file intact");
+    }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));

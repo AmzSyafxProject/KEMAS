@@ -47,6 +47,9 @@ namespace Kemas
         // Snapshot of the two hashed files; never infer identity from their current paths.
         internal FileOps.DuplicateFileIdentity DuplicateFileId, DuplicateRetainedFileId;
         internal string DuplicateDigest;
+        internal string CacheSnapshotPath, CacheSnapshotScope;
+        internal FileOps.DuplicateFileIdentity CacheSnapshotScopeId;
+        internal List<FileOps.CacheItem> CacheSnapshot;
         internal string EmptyFolderScopePath, EmptyFolderSnapshotPath;
         internal FileOps.DuplicateFileIdentity EmptyFolderScopeId, EmptyFolderId;
         public long Num;
@@ -827,12 +830,12 @@ namespace Kemas
             }
             catch { return new List<string>(); }
         }
-        sealed class CacheItem
+        internal sealed class CacheItem
         {
             internal string Path;
             internal DuplicateFileIdentity Id;
             internal bool Directory;
-            internal long Bytes;
+            internal long Bytes, Written;
         }
         [StructLayout(LayoutKind.Sequential)]
         struct CacheHandleInfo
@@ -861,7 +864,8 @@ namespace Kemas
                 (directory && (attrs & FileAttributes.Hidden) != 0)) return false;
             long size = ((long)info.SizeHigh << 32) | info.SizeLow;
             if (size < 0) return false;
-            item = new CacheItem { Path = path, Id = identity, Directory = directory, Bytes = directory ? 0 : size };
+            item = new CacheItem { Path = path, Id = identity, Directory = directory, Bytes = directory ? 0 : size,
+                Written = ((long)info.Written.dwHighDateTime << 32) | (uint)info.Written.dwLowDateTime };
             return true;
         }
         static bool TryReadCacheItem(string path, out CacheItem item)
@@ -952,6 +956,7 @@ namespace Kemas
                         CacheHandleInfo info;
                         if (!ReadCacheHandle(handle, item.Path, out actual, out info) || actual.Directory != item.Directory ||
                             !SameDuplicateIdentity(actual.Id, item.Id) || actual.Bytes != item.Bytes ||
+                            (!actual.Directory && actual.Written != item.Written) ||
                             ((FileAttributes)info.Attributes & FileAttributes.ReadOnly) != 0 ||
                             (!actual.Directory && info.Links != 1)) return false;
                         byte delete = 1; // FILE_DISPOSITION_INFO BOOLEAN
@@ -965,16 +970,50 @@ namespace Kemas
         }
         /// Deletes only verified contents of an allowed cache folder; files in
         /// use are skipped. Returns logical file bytes removed, not disk space.
-        // RED: share the existing measurement/action behavior with both UI
-        // modules, without snapshot enforcement yet.
         internal static ModRow CreateCacheRow(string path, IEnumerable<string> allowedRoots)
         {
-            long bytes = DirSize(path);
-            return bytes <= 0 ? null : new ModRow { Tag = path, Num = bytes };
+            try
+            {
+                path = NormalizeEmptyPath(path);
+                if (path == null || allowedRoots == null) return null;
+                var scope = allowedRoots.Select(NormalizeEmptyPath).FirstOrDefault(x => x != null && CacheScopeAllows(path, new[]{x}));
+                DuplicateFileIdentity scopeId, confirmedScope;
+                List<CacheItem> entries;
+                if (scope == null || !TryEmptyDirectoryIdentity(scope, out scopeId) || !TryCacheTree(path, out entries) ||
+                    !TryEmptyDirectoryIdentity(scope, out confirmedScope) || !SameDuplicateIdentity(scopeId, confirmedScope)) return null;
+                long bytes = entries.Sum(item => item.Bytes);
+                return bytes <= 0 ? null : new ModRow { Tag = path, Num = bytes, CacheSnapshotPath = path,
+                    CacheSnapshotScope = scope, CacheSnapshotScopeId = scopeId, CacheSnapshot = entries };
+            }
+            catch { return null; }
         }
         internal static long CleanCacheRow(ModRow row, IEnumerable<string> allowedRoots)
         {
-            return row == null ? 0 : EmptyDir(row.Tag as string, allowedRoots);
+            if (row == null || !row.CanSelect || !row.Sel || row.CacheSnapshot == null || allowedRoots == null) return 0;
+            try
+            {
+                var root = NormalizeEmptyPath(row.Tag as string);
+                var scope = row.CacheSnapshotScope;
+                if (root == null || scope == null || !StringComparer.OrdinalIgnoreCase.Equals(root, row.CacheSnapshotPath) ||
+                    !allowedRoots.Select(NormalizeEmptyPath).Any(x => StringComparer.OrdinalIgnoreCase.Equals(scope, x)) ||
+                    !CacheScopeAllows(root, new[]{scope})) return 0;
+                DuplicateFileIdentity scopeId;
+                List<CacheItem> current;
+                if (!TryEmptyDirectoryIdentity(scope, out scopeId) || !SameDuplicateIdentity(scopeId, row.CacheSnapshotScopeId) ||
+                    !TryCacheTree(root, out current) || current.Count != row.CacheSnapshot.Count) return 0;
+                var byPath = current.ToDictionary(item => item.Path, StringComparer.OrdinalIgnoreCase);
+                foreach (var expected in row.CacheSnapshot)
+                {
+                    CacheItem actual;
+                    if (!byPath.TryGetValue(expected.Path, out actual) || actual.Directory != expected.Directory ||
+                        !SameDuplicateIdentity(actual.Id, expected.Id) || actual.Bytes != expected.Bytes ||
+                        (!actual.Directory && actual.Written != expected.Written)) return 0;
+                }
+                // Operate on the scan's original entries, never on newly
+                // enumerated entries. Per-entry handle checks still apply.
+                return DeleteCacheEntries(root, new[]{scope}, row.CacheSnapshot);
+            }
+            catch { return 0; }
         }
         public static long EmptyDir(string dir)
         {
@@ -984,13 +1023,21 @@ namespace Kemas
         }
         internal static long EmptyDir(string dir, IEnumerable<string> allowedRoots)
         {
-            long removed = 0;
             try
             {
                 var root = NormalizeEmptyPath(dir);
                 var scopes = allowedRoots == null ? new string[0] : allowedRoots.ToArray();
                 List<CacheItem> entries;
                 if (!CacheScopeAllows(root, scopes) || !TryCacheTree(root, out entries)) return 0;
+                return DeleteCacheEntries(root, scopes, entries);
+            }
+            catch { return 0; }
+        }
+        static long DeleteCacheEntries(string root, IEnumerable<string> scopes, List<CacheItem> entries)
+        {
+            long removed = 0;
+            try
+            {
                 var directories = entries.Where(item => item.Directory).ToDictionary(item => item.Path, StringComparer.OrdinalIgnoreCase);
                 foreach (var item in entries.Where(item => !item.Directory))
                     if (DeleteCacheItem(item, root, scopes, directories)) removed = checked(removed + item.Bytes);
