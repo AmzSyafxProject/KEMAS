@@ -681,31 +681,211 @@ namespace Kemas
             }
             catch { return false; }
         }
+        // These are the existing browser/deep-app cache names, not arbitrary
+        // application data. CacheStorage is only recognized under Service Worker.
+        static readonly HashSet<string> CacheLeafNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            { "Cache", "Code Cache", "GPUCache", "CachedData", "ShaderCache", "GrShaderCache", "DawnCache", "INetCache", "cache2" };
+        static bool ProtectedCacheRoot(string path)
+        {
+            if (path == null) return true;
+            foreach (var folder in new[] { Environment.SpecialFolder.Windows, Environment.SpecialFolder.System,
+                Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.ProgramFiles,
+                Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData,
+                Environment.SpecialFolder.ApplicationData, Environment.SpecialFolder.LocalApplicationData })
+            {
+                if (StringComparer.OrdinalIgnoreCase.Equals(path, NormalizeEmptyPath(Environment.GetFolderPath(folder)))) return true;
+            }
+            return false;
+        }
+        static bool CacheScopeAllows(string path, IEnumerable<string> allowedRoots)
+        {
+            if (path == null || allowedRoots == null || ProtectedCacheRoot(path)) return false;
+            var name = Path.GetFileName(path);
+            if (!CacheLeafNames.Contains(name) &&
+                !(StringComparer.OrdinalIgnoreCase.Equals(name, "CacheStorage") &&
+                StringComparer.OrdinalIgnoreCase.Equals(Path.GetFileName(Path.GetDirectoryName(path)), "Service Worker"))) return false;
+            foreach (var supplied in allowedRoots)
+            {
+                var scope = NormalizeEmptyPath(supplied);
+                if (scope == null || !path.StartsWith(scope + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    !PlainEmptyDirectory(scope)) continue;
+                var parts = path.Substring(scope.Length + 1).Split(Path.DirectorySeparatorChar);
+                if (parts.Length < 2 || StringComparer.OrdinalIgnoreCase.Equals(parts[0], "Temp") ||
+                    StringComparer.OrdinalIgnoreCase.Equals(parts[0], "Packages")) continue;
+                var current = scope;
+                bool safe = true;
+                foreach (var part in parts)
+                {
+                    current = Path.Combine(current, part);
+                    if (!PlainEmptyDirectory(current)) { safe = false; break; }
+                }
+                if (safe) return true;
+            }
+            return false;
+        }
+        sealed class CacheItem
+        {
+            internal string Path;
+            internal DuplicateFileIdentity Id;
+            internal bool Directory;
+            internal long Bytes;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct CacheHandleInfo
+        {
+            internal uint Attributes;
+            internal System.Runtime.InteropServices.ComTypes.FILETIME Created, Accessed, Written;
+            internal uint Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out CacheHandleInfo info);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle, int infoClass, ref byte info, uint size);
+        static bool ReadCacheHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle, string path, out CacheItem item, out CacheHandleInfo info)
+        {
+            item = null;
+            info = default(CacheHandleInfo);
+            DuplicateFileIdentity identity;
+            if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info) ||
+                !GetFileInformationByHandleEx(handle, FileIdInfo, out identity, (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) ||
+                (identity.FileIdLow == 0 && identity.FileIdHigh == 0)) return false;
+            var attrs = (FileAttributes)info.Attributes;
+            bool directory = (attrs & FileAttributes.Directory) != 0;
+            if ((attrs & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0 ||
+                (directory && (attrs & FileAttributes.Hidden) != 0)) return false;
+            long size = ((long)info.SizeHigh << 32) | info.SizeLow;
+            if (size < 0) return false;
+            item = new CacheItem { Path = path, Id = identity, Directory = directory, Bytes = directory ? 0 : size };
+            return true;
+        }
+        static bool TryReadCacheItem(string path, out CacheItem item)
+        {
+            item = null;
+            // Check ancestors before opening any child, and do not follow a
+            // reparse-point leaf even if it appears during the open.
+            var parent = Path.GetDirectoryName(path);
+            if (parent == null || !PlainEmptyDirectory(parent)) return false;
+            using (var handle = CreateFileW(path, 0x80u, 0x7u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
+            {
+                CacheHandleInfo info;
+                return ReadCacheHandle(handle, path, out item, out info);
+            }
+        }
+        static bool TryCacheTree(string root, out List<CacheItem> entries)
+        {
+            entries = new List<CacheItem>();
+            if (ProtectedCacheRoot(root) || !PlainEmptyDirectory(root)) return false;
+            CacheItem rootItem;
+            if (!TryReadCacheItem(root, out rootItem) || !rootItem.Directory) return false;
+            entries.Add(rootItem);
+            var pending = new Stack<CacheItem>();
+            pending.Push(rootItem);
+            while (pending.Count != 0)
+            {
+                var current = pending.Pop();
+                CacheItem reopened;
+                if (!TryReadCacheItem(current.Path, out reopened) || !reopened.Directory ||
+                    !SameDuplicateIdentity(current.Id, reopened.Id)) return false;
+                foreach (var path in Directory.EnumerateFileSystemEntries(current.Path))
+                {
+                    if (entries.Count >= 100000) return false;
+                    CacheItem item;
+                    if (!TryReadCacheItem(path, out item)) return false;
+                    entries.Add(item);
+                    if (item.Directory) pending.Push(item);
+                }
+            }
+            return true;
+        }
         public static long DirSize(string dir)
         {
-            long n = 0;
-            try { foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories)) try { n += f.Length; } catch { } } catch { }
-            return n;
+            try
+            {
+                List<CacheItem> entries;
+                return TryCacheTree(NormalizeEmptyPath(dir), out entries) ? entries.Sum(item => item.Bytes) : 0;
+            }
+            catch { return 0; }
         }
-        /// Deletes the contents of a cache folder; files in use are skipped. Returns bytes freed.
+        static bool DeleteCacheItem(CacheItem item, string root, IEnumerable<string> allowedRoots, Dictionary<string, CacheItem> directories)
+        {
+            try
+            {
+                if (!CacheScopeAllows(root, allowedRoots)) return false;
+                // Keep the selected root and its known parent chain from being
+                // renamed during this deletion; reject any changed identities.
+                var chain = new Stack<CacheItem>();
+                for (var parent = Path.GetDirectoryName(item.Path); !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
+                {
+                    CacheItem expected;
+                    if (!directories.TryGetValue(parent, out expected)) return false;
+                    chain.Push(expected);
+                    if (StringComparer.OrdinalIgnoreCase.Equals(parent, root)) break;
+                }
+                if (chain.Count == 0 || !StringComparer.OrdinalIgnoreCase.Equals(chain.Peek().Path, root)) return false;
+                var held = new List<Microsoft.Win32.SafeHandles.SafeFileHandle>();
+                try
+                {
+                    while (chain.Count != 0)
+                    {
+                        var expected = chain.Pop();
+                        // Read attributes; permit read/write sharing, not delete
+                        // sharing. Do not follow reparse-point leaves.
+                        var parentHandle = CreateFileW(expected.Path, 0x80u, 0x3u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero);
+                        held.Add(parentHandle);
+                        CacheItem actual;
+                        CacheHandleInfo parentInfo;
+                        if (!ReadCacheHandle(parentHandle, expected.Path, out actual, out parentInfo) || !actual.Directory ||
+                            !SameDuplicateIdentity(expected.Id, actual.Id)) return false;
+                    }
+                    // Existing cache deletion only: exclusive handle with DELETE
+                    // and READ_ATTRIBUTES, no reparse traversal or attribute reset.
+                    // The OS refuses non-empty directory deletion; no recursion.
+                    using (var handle = CreateFileW(item.Path, 0x10080u, 0u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
+                    {
+                        CacheItem actual;
+                        CacheHandleInfo info;
+                        if (!ReadCacheHandle(handle, item.Path, out actual, out info) || actual.Directory != item.Directory ||
+                            !SameDuplicateIdentity(actual.Id, item.Id) || actual.Bytes != item.Bytes ||
+                            ((FileAttributes)info.Attributes & FileAttributes.ReadOnly) != 0 ||
+                            (!actual.Directory && info.Links != 1)) return false;
+                        byte delete = 1; // FILE_DISPOSITION_INFO BOOLEAN
+                        if (!SetFileInformationByHandle(handle, 4 /* FileDispositionInfo */, ref delete, 1u)) return false;
+                    }
+                    return !File.Exists(item.Path) && !Directory.Exists(item.Path);
+                }
+                finally { foreach (var handle in held) handle.Dispose(); }
+            }
+            catch { return false; }
+        }
+        /// Deletes only verified contents of an allowed cache folder; files in
+        /// use are skipped. Returns logical file bytes removed, not disk space.
         public static long EmptyDir(string dir)
         {
             return EmptyDir(dir, new[] {
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) });
         }
-        // RED: introduce synthetic root injection without changing legacy cleanup.
         internal static long EmptyDir(string dir, IEnumerable<string> allowedRoots)
         {
-            long freed = 0;
+            long removed = 0;
             try
             {
-                foreach (var f in new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories))
-                    try { long l = f.Length; f.Attributes = FileAttributes.Normal; f.Delete(); freed += l; } catch { }
-                foreach (var s in new DirectoryInfo(dir).GetDirectories()) try { s.Delete(true); } catch { }
+                var root = NormalizeEmptyPath(dir);
+                var scopes = allowedRoots == null ? new string[0] : allowedRoots.ToArray();
+                List<CacheItem> entries;
+                if (!CacheScopeAllows(root, scopes) || !TryCacheTree(root, out entries)) return 0;
+                var directories = entries.Where(item => item.Directory).ToDictionary(item => item.Path, StringComparer.OrdinalIgnoreCase);
+                foreach (var item in entries.Where(item => !item.Directory))
+                    if (DeleteCacheItem(item, root, scopes, directories)) removed = checked(removed + item.Bytes);
+                // Descendants were discovered after parents. Never delete root;
+                // each directory is removed by handle only if already empty.
+                for (int i = entries.Count - 1; i > 0; i--)
+                    if (entries[i].Directory) DeleteCacheItem(entries[i], root, scopes, directories);
             }
             catch { }
-            return freed;
+            return removed;
         }
     }
 

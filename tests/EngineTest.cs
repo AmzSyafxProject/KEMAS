@@ -678,6 +678,20 @@ class T {
           Directory.Delete(cacheJunction,false);
       }
     }
+    var cacheLockedDir=Path.Combine(cacheSafetyScope,"LockedApp","Cache");
+    Directory.CreateDirectory(cacheLockedDir);
+    var cacheLockedFile=Path.Combine(cacheLockedDir,"locked.bin");
+    var cacheReadonlyFile=Path.Combine(cacheLockedDir,"readonly.bin");
+    File.WriteAllText(cacheLockedFile,"locked"); File.WriteAllText(cacheReadonlyFile,"readonly");
+    File.SetAttributes(cacheReadonlyFile,File.GetAttributes(cacheReadonlyFile)|FileAttributes.ReadOnly);
+    try {
+      using (var cacheLock=new FileStream(cacheLockedFile,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)) {
+        Check(FileOps.EmptyDir(cacheLockedDir,new[]{cacheSafetyScope})==0 &&
+          File.Exists(cacheLockedFile) && File.Exists(cacheReadonlyFile) &&
+          (File.GetAttributes(cacheReadonlyFile)&FileAttributes.ReadOnly)!=0,
+          "S01 cache preserves locked/read-only files without changing attributes");
+      }
+    } finally { File.SetAttributes(cacheReadonlyFile,File.GetAttributes(cacheReadonlyFile)&~FileAttributes.ReadOnly); }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));
