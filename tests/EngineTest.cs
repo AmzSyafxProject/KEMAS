@@ -892,6 +892,48 @@ class T {
           (directCase=="modify" || (File.Exists(oldPath) && File.ReadAllText(oldPath)=="before")),
           "K-04 explicit action refuses changed measured entry: "+directCase);
     }
+    // K-04: explicit handle controls, independent of shared cache deletion.
+    var directControlDir=Path.Combine(root,"direct-handle-controls");
+    Directory.CreateDirectory(directControlDir);
+    var directRo=Path.Combine(directControlDir,"readonly.log");
+    var directHeld=Path.Combine(directControlDir,"locked.log");
+    var directHardSource=Path.Combine(root,"direct-hardlink-source.bin");
+    var directHardAlias=Path.Combine(directControlDir,"hardlink.log");
+    File.WriteAllText(directRo,"readonly"); File.WriteAllText(directHeld,"locked");
+    File.WriteAllText(directHardSource,"source");
+    using (var directHardProc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+      "/d /c mklink /H \""+directHardAlias+"\" \""+directHardSource+"\"") { UseShellExecute=false, CreateNoWindow=true })) {
+      directHardProc.WaitForExit();
+      Check(directHardProc.ExitCode==0 && File.Exists(directHardAlias),"K-04 direct hardlink fixture created");
+    }
+    File.SetAttributes(directRo,File.GetAttributes(directRo)|FileAttributes.ReadOnly);
+    try {
+      using (var directHeldHandle=new FileStream(directHeld,FileMode.Open,FileAccess.ReadWrite,FileShare.Read)) {
+        var directHandleResult=new Cleaner().Clean(new CleanTarget { Key="fixture", Files=()=>new[]{new FileInfo(directRo),new FileInfo(directHeld),new FileInfo(directHardAlias)} });
+        Check(directHandleResult.State==ItemState.Partial && directHandleResult.Locked==3 && directHandleResult.Freed==0,
+          "K-04 direct read-only, locked and hardlinked files report partial with zero removed bytes");
+        Check(File.Exists(directRo) && (File.GetAttributes(directRo)&FileAttributes.ReadOnly)!=0 &&
+          File.ReadAllText(directRo)=="readonly" && File.Exists(directHeld) && File.Exists(directHardAlias) &&
+          File.ReadAllText(directHardAlias)=="source" && File.ReadAllText(directHardSource)=="source",
+          "K-04 direct handle refusals preserve exact synthetic files and attributes");
+      }
+      Check(File.ReadAllText(directHeld)=="locked","K-04 direct locked file bytes preserved");
+    } finally { if (File.Exists(directRo)) File.SetAttributes(directRo,File.GetAttributes(directRo)&~FileAttributes.ReadOnly); }
+    var directTimestamp=Path.Combine(directControlDir,"restored-time.log");
+    File.WriteAllText(directTimestamp,"before");
+    File.SetLastWriteTimeUtc(directTimestamp,new DateTime(2024,1,2,3,4,5,DateTimeKind.Utc));
+    var originalWrite=File.GetLastWriteTimeUtc(directTimestamp);
+    bool restoredTimestamp=false;
+    var restoredTimeResult=new Cleaner().Clean(new CleanTarget { Key="fixture", Files=()=>new[]{new FileInfo(directTimestamp)},
+      Before=()=> {
+        File.WriteAllText(directTimestamp,"newest");
+        File.SetLastWriteTimeUtc(directTimestamp,originalWrite);
+        restoredTimestamp=File.GetLastWriteTimeUtc(directTimestamp)==originalWrite && new FileInfo(directTimestamp).Length==6;
+      } });
+    Check(restoredTimestamp,"K-04 changed direct file fixture has original length and last-write timestamp");
+    Check(restoredTimeResult.State==ItemState.Partial && restoredTimeResult.Freed==0 &&
+      File.Exists(directTimestamp) && File.ReadAllText(directTimestamp)=="newest",
+      "K-04 direct handle refuses changed file even when length and last-write timestamp restored");
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
