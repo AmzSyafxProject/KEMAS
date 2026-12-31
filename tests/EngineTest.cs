@@ -846,6 +846,23 @@ class T {
     var redirectedClean=c.ClearFolder(redirectedChild,false);
     Check(redirectedSize==0, "redirected ancestor is not scanned");
     Check(!redirectedClean && File.Exists(protectedChild), "redirected ancestor is not cleaned");
+    // K-04: the explicit Files provider must not bypass the directory guard.
+    var directNormal=Path.Combine(root,"direct-normal.log");
+    File.WriteAllText(directNormal,"normal");
+    var directNormalTarget=new CleanTarget { Key="fixture", Files=()=>new[]{new FileInfo(directNormal)} };
+    Check(c.Measure(directNormalTarget)==6,"K-04 direct ordinary file measured");
+    var directNormalResult=c.Clean(directNormalTarget);
+    Check(directNormalResult.State==ItemState.Done && directNormalResult.Freed==6 && !File.Exists(directNormal),"K-04 direct ordinary file cleaned");
+    var directProtected=Path.Combine(safeChild,"direct-protected.log");
+    File.WriteAllText(directProtected,"direct marker");
+    var directAlias=Path.Combine(redirectedChild,"direct-protected.log");
+    Check(File.Exists(directAlias) && File.ReadAllText(directAlias)=="direct marker","K-04 direct redirected fixture resolves to synthetic marker");
+    var directRedirectTarget=new CleanTarget { Key="fixture", Files=()=>new[]{new FileInfo(directAlias)} };
+    Check(c.Measure(directRedirectTarget)==0,"K-04 direct file under redirected ancestor is not measured");
+    var directRedirectResult=c.Clean(directRedirectTarget);
+    Check(directRedirectResult.State!=ItemState.Done && directRedirectResult.Freed==0 &&
+      File.Exists(directProtected) && File.ReadAllText(directProtected)=="direct marker",
+      "K-04 direct file under redirected ancestor is refused and marker survives");
     if (Directory.Exists(link)) Directory.Delete(link);
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
