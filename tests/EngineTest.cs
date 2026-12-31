@@ -596,6 +596,88 @@ class T {
     Check(FileOps.RecycleEmptyFolderNative(emptyNativeRoot,emptyNativeRow,
       message=>Console.WriteLine("INFO native empty control "+message)) && !Directory.Exists(emptyNativeDir) && Directory.Exists(emptyNativeRoot),
       "S01 unchanged scanned empty tree recycles only selected directory using native guard");
+    // S01 RED: shared cache paths. All file writes and deletes in these
+    // fixtures are confined to the synthetic temp tree; never use real caches.
+    var cacheSafetyScope=Path.Combine(root,"cache-safety-scope");
+    var cacheSafetyOrdinary=Path.Combine(cacheSafetyScope,"App","Cache");
+    Directory.CreateDirectory(Path.Combine(cacheSafetyOrdinary,"nested"));
+    File.WriteAllText(Path.Combine(cacheSafetyOrdinary,"nested","normal.bin"),"1234567");
+    Check(FileOps.DirSize(cacheSafetyOrdinary)==7,"S01 normal synthetic cache measurement control");
+    Check(FileOps.EmptyDir(cacheSafetyOrdinary,new[]{cacheSafetyScope})==7 &&
+      Directory.Exists(cacheSafetyOrdinary) && !Directory.EnumerateFileSystemEntries(cacheSafetyOrdinary).Any(),
+      "S01 normal synthetic cache clears contents but retains cache root");
+    var cacheProtectedScope=Path.Combine(root,"cache-protected-scope");
+    Directory.CreateDirectory(cacheProtectedScope);
+    var cacheScopeMarker=Path.Combine(cacheProtectedScope,"scope-marker.txt");
+    File.WriteAllText(cacheScopeMarker,"keep-root");
+    var cacheOutScope=Path.Combine(root,"cache-safety-scope-other","Cache");
+    Directory.CreateDirectory(cacheOutScope);
+    var cacheOutMarker=Path.Combine(cacheOutScope,"keep.txt");
+    File.WriteAllText(cacheOutMarker,"keep-outside");
+    var cacheNonCache=Path.Combine(cacheSafetyScope,"App","Settings");
+    Directory.CreateDirectory(cacheNonCache);
+    var cacheSettingsMarker=Path.Combine(cacheNonCache,"keep.txt");
+    File.WriteAllText(cacheSettingsMarker,"keep-settings");
+    Check(FileOps.EmptyDir(cacheProtectedScope,new[]{cacheProtectedScope})==0 && File.Exists(cacheScopeMarker),
+      "S01 cache cleanup refuses allowed scope root itself");
+    Check(FileOps.EmptyDir(cacheOutScope,new[]{cacheSafetyScope})==0 && File.Exists(cacheOutMarker),
+      "S01 cache cleanup refuses prefix-sharing outside scope");
+    Check(FileOps.EmptyDir(cacheNonCache,new[]{cacheSafetyScope})==0 && File.Exists(cacheSettingsMarker),
+      "S01 cache cleanup refuses unrecognized non-cache directory");
+    var cacheRelative=Path.Combine(cacheSafetyScope,"RelativeApp","Cache");
+    Directory.CreateDirectory(cacheRelative);
+    var cacheRelativeFile=Path.Combine(cacheRelative,"keep.txt");
+    File.WriteAllText(cacheRelativeFile,"relative");
+    var cachePreviousCwd=Environment.CurrentDirectory;
+    try {
+      Environment.CurrentDirectory=cacheRelative;
+      Check(FileOps.DirSize(".")==0,"S01 cache measurement refuses relative path");
+      Check(FileOps.EmptyDir(".",new[]{cacheSafetyScope})==0 && File.Exists(cacheRelativeFile),
+        "S01 cache cleanup refuses relative path");
+    } finally { Environment.CurrentDirectory=cachePreviousCwd; }
+    foreach (var cacheLinkCase in new[]{"nested","root","ancestor"}) {
+      var cacheLinkFixture=Path.Combine(root,"cache-link-"+cacheLinkCase);
+      var cacheAllowed=Path.Combine(cacheLinkFixture,"allowed");
+      var cacheApp=Path.Combine(cacheAllowed,"App");
+      var cacheUnrelated=Path.Combine(cacheLinkFixture,"unrelated");
+      Directory.CreateDirectory(cacheApp); Directory.CreateDirectory(cacheUnrelated);
+      string cacheSelected,cacheJunction,cacheTargetFile,cacheLocalMarker=null;
+      if (cacheLinkCase=="nested") {
+        cacheSelected=Path.Combine(cacheApp,"Cache");
+        Directory.CreateDirectory(cacheSelected);
+        cacheJunction=Path.Combine(cacheSelected,"junction");
+        cacheTargetFile=Path.Combine(cacheUnrelated,"outside.txt");
+        cacheLocalMarker=Path.Combine(cacheSelected,"own.txt");
+        File.WriteAllText(cacheLocalMarker,"own");
+      } else if (cacheLinkCase=="root") {
+        cacheSelected=Path.Combine(cacheApp,"Cache");
+        cacheJunction=cacheSelected;
+        cacheTargetFile=Path.Combine(cacheUnrelated,"outside.txt");
+      } else {
+        cacheJunction=Path.Combine(cacheApp,"redirected");
+        cacheSelected=Path.Combine(cacheJunction,"Cache");
+        Directory.CreateDirectory(Path.Combine(cacheUnrelated,"Cache"));
+        cacheTargetFile=Path.Combine(cacheUnrelated,"Cache","outside.txt");
+      }
+      File.WriteAllText(cacheTargetFile,"unrelated");
+      try {
+        using (var cacheJunctionProcess=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+          "/d /c mklink /J \""+cacheJunction+"\" \""+cacheUnrelated+"\"") { UseShellExecute=false, CreateNoWindow=true })) {
+          cacheJunctionProcess.WaitForExit();
+          Check(cacheJunctionProcess.ExitCode==0 && Directory.Exists(cacheJunction) &&
+            (File.GetAttributes(cacheJunction)&FileAttributes.ReparsePoint)!=0,"S01 cache synthetic junction created: "+cacheLinkCase);
+        }
+        Check(FileOps.DirSize(cacheSelected)==0,"S01 cache measurement refuses redirected tree: "+cacheLinkCase);
+        Check(FileOps.EmptyDir(cacheSelected,new[]{cacheAllowed})==0 &&
+          File.Exists(cacheTargetFile) && File.ReadAllText(cacheTargetFile)=="unrelated" &&
+          (cacheLocalMarker==null || File.Exists(cacheLocalMarker)) && Directory.Exists(cacheJunction),
+          "S01 cache cleanup preserves entire ambiguous tree and unrelated target: "+cacheLinkCase);
+      } finally {
+        // Never follow a junction in fixture teardown.
+        if (Directory.Exists(cacheJunction) && (File.GetAttributes(cacheJunction)&FileAttributes.ReparsePoint)!=0)
+          Directory.Delete(cacheJunction,false);
+      }
+    }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));

@@ -690,6 +690,13 @@ namespace Kemas
         /// Deletes the contents of a cache folder; files in use are skipped. Returns bytes freed.
         public static long EmptyDir(string dir)
         {
+            return EmptyDir(dir, new[] {
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData) });
+        }
+        // RED: introduce synthetic root injection without changing legacy cleanup.
+        internal static long EmptyDir(string dir, IEnumerable<string> allowedRoots)
+        {
             long freed = 0;
             try
             {
