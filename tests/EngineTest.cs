@@ -1,4 +1,4 @@
-using System; using System.IO; using System.Linq; using System.Collections.Generic; using Kemas;
+using System; using System.IO; using System.Linq; using System.Collections.Generic; using Kemas; using System.Runtime.InteropServices;
 class T {
   static List<string> CleanTargetsDefaults(){ return Cleaner.CreateTargets().Where(x=>x.Default).Select(x=>x.Key).ToList(); }
   static int fails=0;
@@ -252,6 +252,57 @@ class T {
     Console.WriteLine("INFO native recycle result="+actualRecycleResult+", fixture remains="+File.Exists(actualRecyclePath));
     Check(actualRecycleResult && !File.Exists(actualRecyclePath),
           "S01 actual Windows shell reports recycled item and removes synthetic source");
+    // Verify recovery without enumerating the Recycle Bin or accessing other
+    // items. Move only the exact IShellItem received for this synthetic source
+    // to a new isolated, empty folder. The receipt stays on its owning STA.
+    var restoreFixture=Path.Combine(recycleFixture,"restore-"+Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(restoreFixture);
+    var restoreSource=Path.Combine(restoreFixture,"source.bin");
+    var restoreDestination=Path.Combine(restoreFixture,"recovered");
+    Directory.CreateDirectory(restoreDestination);
+    File.WriteAllBytes(restoreSource,sameBytes);
+    int restoreReceipts=0;
+    bool sourceAbsentAtReceipt=false, nativeRestoreSuccess=false;
+    var restoreRecycleResult=FileOps.Recycle(new[]{restoreSource},
+      message=>Console.WriteLine("INFO native recovery recycle "+message), receipt=>{
+        restoreReceipts++;
+        sourceAbsentAtReceipt=!File.Exists(restoreSource);
+        if (restoreReceipts!=1 || !sourceAbsentAtReceipt || Directory.EnumerateFileSystemEntries(restoreDestination).Any()) return;
+        FileOps.IRecycleFileOperation restoreOperation=null;
+        IntPtr restoreFolderItem=IntPtr.Zero, restoreName=IntPtr.Zero;
+        try {
+          var restoreIid=new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+          int folderStatus=FileOps.SHCreateItemFromParsingName(restoreDestination,IntPtr.Zero,ref restoreIid,out restoreFolderItem);
+          Console.WriteLine("INFO native recovery destination hr=0x"+folderStatus.ToString("X8"));
+          if (folderStatus!=0 || restoreFolderItem==IntPtr.Zero) return;
+          restoreOperation=(FileOps.IRecycleFileOperation)Activator.CreateInstance(
+            Type.GetTypeFromCLSID(new Guid("3ad05575-8857-4850-9277-11b85bdb8e09"),true));
+          int restoreFlags=restoreOperation.SetOperationFlags(0x00100000u|0x400u|0x4u|0x2000u);
+          Console.WriteLine("INFO native recovery flags hr=0x"+restoreFlags.ToString("X8"));
+          if (restoreFlags!=0) return;
+          restoreName=Marshal.StringToCoTaskMemUni("source.bin");
+          int restoreQueued=restoreOperation.MoveItem(receipt,restoreFolderItem,restoreName,IntPtr.Zero);
+          Console.WriteLine("INFO native recovery queue hr=0x"+restoreQueued.ToString("X8"));
+          if (restoreQueued!=0) return;
+          int restoredStatus=restoreOperation.PerformOperations();
+          bool restoreAborted;
+          int restoreAbortStatus=restoreOperation.GetAnyOperationsAborted(out restoreAborted);
+          Console.WriteLine("INFO native recovery perform hr=0x"+restoredStatus.ToString("X8")+
+            ", abort query hr=0x"+restoreAbortStatus.ToString("X8")+", aborted="+restoreAborted);
+          nativeRestoreSuccess=restoredStatus==0 && restoreAbortStatus==0 && !restoreAborted;
+        } finally {
+          if (restoreOperation!=null) Marshal.FinalReleaseComObject(restoreOperation);
+          if (restoreFolderItem!=IntPtr.Zero) Marshal.Release(restoreFolderItem);
+          if (restoreName!=IntPtr.Zero) Marshal.FreeCoTaskMem(restoreName);
+        }
+      });
+    var recoveredFile=Path.Combine(restoreDestination,"source.bin");
+    Check(restoreRecycleResult && restoreReceipts==1 && sourceAbsentAtReceipt,
+          "S01 native recovery receives exactly the completed synthetic recycle item");
+    Check(nativeRestoreSuccess && !File.Exists(restoreSource) && File.Exists(recoveredFile) &&
+          File.ReadAllBytes(recoveredFile).SequenceEqual(sameBytes) &&
+          Directory.EnumerateFileSystemEntries(restoreDestination).Count()==1,
+          "S01 actual Windows shell recovers exact synthetic file bytes into isolated folder");
     // Native end-to-end duplicate groups: actual scanner, real bulk selection
     // requests (including the retained row), validated action and Windows
     // recycle-only adapter. Every input is a fresh isolated synthetic file.
