@@ -512,24 +512,83 @@ namespace Kemas
             }
             catch { return false; }
         }
-        // RED extraction: preserves the current outer scan behavior.
+        // Each discovered directory is processed once, under a single
+        // scan-wide budget. A skipped or unknown child disqualifies its
+        // ancestors, but verified empty sibling trees can still be offered.
+        sealed class EmptyScanNode
+        {
+            internal string Path;
+            internal EmptyScanNode Parent;
+            internal bool Empty = true;
+        }
         internal static List<ModRow> FindEmptyFolderRows(string root, Func<bool> cancel, int maxDirectories = 10000, int maxRows = 2000, int maxEntries = 100000)
         {
             var rows = new List<ModRow>();
-            var dirs = new Stack<string>(); dirs.Push(root);
-            while (dirs.Count > 0 && !cancel() && rows.Count < maxRows)
+            if (!HasDriveAbsolutePath(root) || cancel == null || maxDirectories < 1 || maxRows < 1 || maxEntries < 1 || cancel()) return rows;
+            try
             {
-                var d = dirs.Pop(); string[] subs;
-                try { subs = Directory.GetDirectories(d); } catch { continue; }
-                foreach (var s in subs)
+                root = Path.GetFullPath(root);
+                if (!PlainEmptyDirectory(root)) return rows;
+                var rootNode = new EmptyScanNode { Path = root };
+                var nodes = new List<EmptyScanNode> { rootNode };
+                var pending = new Stack<EmptyScanNode>();
+                pending.Push(rootNode);
+                int examined = 0;
+                while (pending.Count != 0)
                 {
-                    DirectoryInfo di; try { di = new DirectoryInfo(s); if ((di.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System | FileAttributes.Hidden)) != 0) continue; } catch { continue; }
-                    if (d == root && (di.Name == "AppData" || di.Name.StartsWith("."))) continue;
-                    if (IsEmptyFolderTree(s, cancel)) rows.Add(new ModRow { C0 = di.Name, C1 = di.Parent.FullName, C2 = di.CreationTime.ToString("d MMM yyyy"), Tag = s });
-                    else dirs.Push(s);
+                    if (cancel()) return new List<ModRow>();
+                    var current = pending.Pop();
+                    try
+                    {
+                        if (!PlainEmptyDirectory(current.Path)) { current.Empty = false; continue; }
+                        foreach (var entry in Directory.EnumerateFileSystemEntries(current.Path))
+                        {
+                            if (cancel() || examined >= maxEntries) return new List<ModRow>();
+                            examined++;
+                            var name = Path.GetFileName(entry);
+                            if (current == rootNode && (StringComparer.OrdinalIgnoreCase.Equals(name, "AppData") || name.StartsWith(".", StringComparison.Ordinal)))
+                            {
+                                current.Empty = false;
+                                continue;
+                            }
+                            var attrs = File.GetAttributes(entry);
+                            if ((attrs & FileAttributes.Directory) == 0 || (attrs & UnsafeEmptyDirectory) != 0)
+                            {
+                                current.Empty = false;
+                                continue;
+                            }
+                            if (nodes.Count >= maxDirectories) return new List<ModRow>();
+                            var child = new EmptyScanNode { Path = entry, Parent = current };
+                            nodes.Add(child);
+                            pending.Push(child);
+                        }
+                    }
+                    catch { current.Empty = false; } // Inaccessible entry/tree is unknown, not empty.
                 }
+                // Children are appended after their parents; reverse order
+                // propagates any nonempty/unknown descendant exactly once.
+                for (int index = nodes.Count - 1; index > 0; index--)
+                {
+                    if (cancel()) return new List<ModRow>();
+                    var node = nodes[index];
+                    if (!node.Empty) node.Parent.Empty = false;
+                }
+                foreach (var node in nodes)
+                {
+                    if (cancel()) return new List<ModRow>();
+                    if (rows.Count >= maxRows) break;
+                    if (node == rootNode || !node.Empty || (node.Parent != rootNode && node.Parent.Empty)) continue;
+                    try
+                    {
+                        if (!PlainEmptyDirectory(node.Path)) continue;
+                        var di = new DirectoryInfo(node.Path);
+                        rows.Add(new ModRow { C0 = di.Name, C1 = di.Parent.FullName, C2 = di.CreationTime.ToString("d MMM yyyy"), Tag = node.Path });
+                    }
+                    catch { } // Do not offer results whose metadata is unavailable.
+                }
+                return cancel() ? new List<ModRow>() : rows;
             }
-            return rows;
+            catch { return new List<ModRow>(); }
         }
         public static long DirSize(string dir)
         {
