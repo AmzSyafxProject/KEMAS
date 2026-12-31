@@ -303,49 +303,51 @@ class T {
           File.ReadAllBytes(recoveredFile).SequenceEqual(sameBytes) &&
           Directory.EnumerateFileSystemEntries(restoreDestination).Count()==1,
           "S01 actual Windows shell recovers exact synthetic file bytes into isolated folder");
-    // RED: substitute an unrelated synthetic file AFTER duplicate byte/ID
-    // validation but before IFileOperation resolves the candidate pathname.
-    // The receipt/shell operation is real; the diagnostic is a deterministic
-    // scheduling hook. Any recycled item is confined to this unique fixture.
-    var raceFixture=Path.Combine(recycleFixture,"native-race-"+Guid.NewGuid().ToString("N"));
-    Directory.CreateDirectory(raceFixture);
-    var raceOriginal=Path.Combine(raceFixture,"oldest.bin");
-    var raceCandidate=Path.Combine(raceFixture,"duplicate.bin");
-    var raceParked=Path.Combine(raceFixture,"parked.bin");
-    var raceReplacement=Path.Combine(raceFixture,"unrelated.bin");
-    File.WriteAllBytes(raceOriginal,sameBytes);
-    File.WriteAllBytes(raceCandidate,sameBytes);
-    File.WriteAllBytes(raceReplacement,differentBytes);
-    File.SetLastWriteTimeUtc(raceOriginal,DateTime.UtcNow.AddDays(-2));
-    File.SetLastWriteTimeUtc(raceCandidate,DateTime.UtcNow.AddDays(-1));
-    var raceRow=scannedAction(raceOriginal,raceCandidate);
-    bool raceAttempted=false,raceParkedCandidate=false,raceSwapped=false;
-    var raceRecycleResult=FileOps.RecycleDuplicateNative(raceRow,message=>{
-      Console.WriteLine("INFO native duplicate race "+message);
-      if (raceAttempted || !message.StartsWith("SetOperationFlags hr=0x",StringComparison.Ordinal)) return;
-      raceAttempted=true;
-      try {
-        File.Move(raceCandidate,raceParked);
-        raceParkedCandidate=true;
-        File.Move(raceReplacement,raceCandidate);
-        raceSwapped=true;
-      } catch (IOException ex) {
-        Console.WriteLine("INFO native duplicate race rename hr=0x"+ex.HResult.ToString("X8"));
-      } catch (UnauthorizedAccessException ex) {
-        Console.WriteLine("INFO native duplicate race rename hr=0x"+ex.HResult.ToString("X8"));
-      }
-    });
-    Console.WriteLine("INFO native duplicate race attempted="+raceAttempted+", parked="+raceParkedCandidate+
-      ", substituted="+raceSwapped+", result="+raceRecycleResult+", selected exists="+File.Exists(raceCandidate));
-    Check(raceAttempted && (!raceParkedCandidate || raceSwapped),
-          "S01 native path race fixture reaches the shell handoff and completes swap if rename is allowed");
-    Check(File.Exists(raceOriginal) && File.ReadAllBytes(raceOriginal).SequenceEqual(sameBytes),
-          "S01 path race retains verified original bytes");
-    Check(raceSwapped
-          ? !raceRecycleResult && File.Exists(raceCandidate) && File.ReadAllBytes(raceCandidate).SequenceEqual(differentBytes) &&
-            File.Exists(raceParked) && File.ReadAllBytes(raceParked).SequenceEqual(sameBytes)
-          : !raceParkedCandidate && File.Exists(raceReplacement) && File.ReadAllBytes(raceReplacement).SequenceEqual(differentBytes),
-          "S01 native duplicate recycle must never remove unrelated replacement during shell handoff");
+    // Verify that substitution is rejected at both path handoffs: before
+    // IFileOperation resolves the source and in its PreDeleteItem callback
+    // after the item has already been resolved and queued. Each run has a
+    // fresh isolated fixture. The diagnostic only schedules the rename.
+    foreach (var raceHook in new[]{"SetOperationFlags hr=0x","PreDeleteItem flags=0x"}) {
+      var raceFixture=Path.Combine(recycleFixture,"native-race-"+Guid.NewGuid().ToString("N"));
+      Directory.CreateDirectory(raceFixture);
+      var raceOriginal=Path.Combine(raceFixture,"oldest.bin");
+      var raceCandidate=Path.Combine(raceFixture,"duplicate.bin");
+      var raceParked=Path.Combine(raceFixture,"parked.bin");
+      var raceReplacement=Path.Combine(raceFixture,"unrelated.bin");
+      File.WriteAllBytes(raceOriginal,sameBytes);
+      File.WriteAllBytes(raceCandidate,sameBytes);
+      File.WriteAllBytes(raceReplacement,differentBytes);
+      File.SetLastWriteTimeUtc(raceOriginal,DateTime.UtcNow.AddDays(-2));
+      File.SetLastWriteTimeUtc(raceCandidate,DateTime.UtcNow.AddDays(-1));
+      var raceRow=scannedAction(raceOriginal,raceCandidate);
+      bool raceAttempted=false,raceParkedCandidate=false,raceSwapped=false;
+      var raceRecycleResult=FileOps.RecycleDuplicateNative(raceRow,message=>{
+        Console.WriteLine("INFO native duplicate race "+message);
+        if (raceAttempted || !message.StartsWith(raceHook,StringComparison.Ordinal)) return;
+        raceAttempted=true;
+        try {
+          File.Move(raceCandidate,raceParked);
+          raceParkedCandidate=true;
+          File.Move(raceReplacement,raceCandidate);
+          raceSwapped=true;
+        } catch (IOException ex) {
+          Console.WriteLine("INFO native duplicate race rename hr=0x"+ex.HResult.ToString("X8"));
+        } catch (UnauthorizedAccessException ex) {
+          Console.WriteLine("INFO native duplicate race rename hr=0x"+ex.HResult.ToString("X8"));
+        }
+      });
+      Console.WriteLine("INFO native duplicate race hook="+raceHook+", attempted="+raceAttempted+", parked="+raceParkedCandidate+
+        ", substituted="+raceSwapped+", result="+raceRecycleResult+", selected exists="+File.Exists(raceCandidate));
+      Check(raceAttempted && (!raceParkedCandidate || raceSwapped),
+            "S01 native path race fixture reaches the shell handoff and completes swap if rename is allowed: "+raceHook);
+      Check(File.Exists(raceOriginal) && File.ReadAllBytes(raceOriginal).SequenceEqual(sameBytes),
+            "S01 path race retains verified original bytes: "+raceHook);
+      Check(raceSwapped
+            ? !raceRecycleResult && File.Exists(raceCandidate) && File.ReadAllBytes(raceCandidate).SequenceEqual(differentBytes) &&
+              File.Exists(raceParked) && File.ReadAllBytes(raceParked).SequenceEqual(sameBytes)
+            : !raceParkedCandidate && File.Exists(raceReplacement) && File.ReadAllBytes(raceReplacement).SequenceEqual(differentBytes),
+            "S01 native duplicate recycle must never remove unrelated replacement during shell handoff: "+raceHook);
+    }
     // Native end-to-end duplicate groups: actual scanner, real bulk selection
     // requests (including the retained row), validated action and Windows
     // recycle-only adapter. Every input is a fresh isolated synthetic file.
