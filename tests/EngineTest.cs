@@ -230,6 +230,15 @@ class T {
     policyCalls=0;
     Check(!FileOps.RecycleWithNative(new[]{recyclePresent},(nativeItems,nativeFlags)=>{policyCalls++;return false;}) &&
           policyCalls==1 && File.Exists(recyclePresent), "S01 refused recycle has no permanent-delete fallback");
+    // Native integration control: this isolated file may be moved only by the
+    // explicit recycle-only adapter. Its success requires the actual Windows
+    // PostDeleteItem callback to report a newly created Recycle Bin item.
+    var actualRecyclePath=Path.Combine(recycleFixture,"native-recycle-"+Guid.NewGuid().ToString("N")+".bin");
+    File.WriteAllBytes(actualRecyclePath,sameBytes);
+    var actualRecycleResult=FileOps.Recycle(new[]{actualRecyclePath});
+    Console.WriteLine("INFO native recycle result="+actualRecycleResult+", fixture remains="+File.Exists(actualRecyclePath));
+    Check(actualRecycleResult && !File.Exists(actualRecyclePath),
+          "S01 actual Windows shell reports recycled item and removes synthetic source");
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));

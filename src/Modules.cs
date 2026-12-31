@@ -59,9 +59,99 @@ namespace Kemas
 
     public static class FileOps
     {
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        struct SHFILEOPSTRUCT { public IntPtr hwnd; public uint wFunc; public string pFrom; public string pTo; public ushort fFlags; public bool fAnyOperationsAborted; public IntPtr hNameMappings; public string lpszProgressTitle; }
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern int SHFileOperation(ref SHFILEOPSTRUCT op);
+        // Windows 8+ DWORD operation flags; SHFileOperation's ushort cannot express recycle-only.
+        const uint RecycleOnlyFlags = 0x00080000u | 0x20000000u | 0x00100000u | 0x2000u | 0x400u | 0x4u;
+        const int AbortRecycle = unchecked((int)0x80004004);
+        static readonly Guid ShellItemGuid = new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe");
+        static readonly Guid FileOperationClass = new Guid("3ad05575-8857-4850-9277-11b85bdb8e09");
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern int SHCreateItemFromParsingName(string path, IntPtr bindingContext, ref Guid iid, out IntPtr shellItem);
+
+        // IFileOperation vtable order follows shobjidl_core.h. Unused interface
+        // arguments are raw pointers; only SetOperationFlags/DeleteItem/Perform/
+        // GetAnyOperationsAborted are called by this adapter.
+        [ComImport, Guid("947aab5f-0a5c-4c13-b4d6-4bf7836fc9f8"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IRecycleFileOperation
+        {
+            [PreserveSig] int Advise(IntPtr sink, out uint cookie);
+            [PreserveSig] int Unadvise(uint cookie);
+            [PreserveSig] int SetOperationFlags(uint flags);
+            [PreserveSig] int SetProgressMessage(IntPtr message);
+            [PreserveSig] int SetProgressDialog(IntPtr dialog);
+            [PreserveSig] int SetProperties(IntPtr properties);
+            [PreserveSig] int SetOwnerWindow(IntPtr hwnd);
+            [PreserveSig] int ApplyPropertiesToItem(IntPtr item);
+            [PreserveSig] int ApplyPropertiesToItems(IntPtr items);
+            [PreserveSig] int RenameItem(IntPtr item, IntPtr name, IntPtr sink);
+            [PreserveSig] int RenameItems(IntPtr items, IntPtr name);
+            [PreserveSig] int MoveItem(IntPtr item, IntPtr destination, IntPtr name, IntPtr sink);
+            [PreserveSig] int MoveItems(IntPtr items, IntPtr destination);
+            [PreserveSig] int CopyItem(IntPtr item, IntPtr destination, IntPtr name, IntPtr sink);
+            [PreserveSig] int CopyItems(IntPtr items, IntPtr destination);
+            [PreserveSig] int DeleteItem(IntPtr item, [MarshalAs(UnmanagedType.Interface)] IRecycleProgressSink sink);
+            [PreserveSig] int DeleteItems(IntPtr items);
+            [PreserveSig] int NewItem(IntPtr destination, uint attributes, IntPtr name, IntPtr templateName, IntPtr sink);
+            [PreserveSig] int PerformOperations();
+            [PreserveSig] int GetAnyOperationsAborted([MarshalAs(UnmanagedType.Bool)] out bool aborted);
+        }
+
+        // The COM callback must be visible; raw IShellItem pointers are borrowed
+        // for the callback duration and are never dereferenced or released here.
+        [ComVisible(true), Guid("04b0f1a7-9490-44bc-96e1-4296a31252e2"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        public interface IRecycleProgressSink
+        {
+            [PreserveSig] int StartOperations();
+            [PreserveSig] int FinishOperations(int result);
+            [PreserveSig] int PreRenameItem(uint flags, IntPtr item, IntPtr name);
+            [PreserveSig] int PostRenameItem(uint flags, IntPtr item, IntPtr name, int result, IntPtr created);
+            [PreserveSig] int PreMoveItem(uint flags, IntPtr item, IntPtr destination, IntPtr name);
+            [PreserveSig] int PostMoveItem(uint flags, IntPtr item, IntPtr destination, IntPtr name, int result, IntPtr created);
+            [PreserveSig] int PreCopyItem(uint flags, IntPtr item, IntPtr destination, IntPtr name);
+            [PreserveSig] int PostCopyItem(uint flags, IntPtr item, IntPtr destination, IntPtr name, int result, IntPtr created);
+            [PreserveSig] int PreDeleteItem(uint flags, IntPtr item);
+            [PreserveSig] int PostDeleteItem(uint flags, IntPtr item, int result, IntPtr created);
+            [PreserveSig] int PreNewItem(uint flags, IntPtr destination, IntPtr name);
+            [PreserveSig] int PostNewItem(uint flags, IntPtr destination, IntPtr name, IntPtr templateName, uint attributes, int result, IntPtr created);
+            [PreserveSig] int UpdateProgress(uint total, uint done);
+            [PreserveSig] int ResetTimer();
+            [PreserveSig] int PauseTimer();
+            [PreserveSig] int ResumeTimer();
+        }
+
+        [ComVisible(true), ClassInterface(ClassInterfaceType.None)]
+        public sealed class RecycleProgressSink : IRecycleProgressSink
+        {
+            internal int Recycled;
+            internal bool Failed;
+            public int StartOperations() { return 0; }
+            public int FinishOperations(int result) { if (result < 0) Failed = true; return 0; }
+            public int PreRenameItem(uint flags, IntPtr item, IntPtr name) { return AbortRecycle; }
+            public int PostRenameItem(uint flags, IntPtr item, IntPtr name, int result, IntPtr created) { return AbortRecycle; }
+            public int PreMoveItem(uint flags, IntPtr item, IntPtr destination, IntPtr name) { return AbortRecycle; }
+            public int PostMoveItem(uint flags, IntPtr item, IntPtr destination, IntPtr name, int result, IntPtr created) { return AbortRecycle; }
+            public int PreCopyItem(uint flags, IntPtr item, IntPtr destination, IntPtr name) { return AbortRecycle; }
+            public int PostCopyItem(uint flags, IntPtr item, IntPtr destination, IntPtr name, int result, IntPtr created) { return AbortRecycle; }
+            public int PreDeleteItem(uint flags, IntPtr item)
+            {
+                // TSF_DELETE_RECYCLE_IF_POSSIBLE is required in addition to FOFX_RECYCLEONDELETE.
+                if ((flags & 0x80u) == 0 || item == IntPtr.Zero) { Failed = true; return AbortRecycle; }
+                return 0;
+            }
+            public int PostDeleteItem(uint flags, IntPtr item, int result, IntPtr created)
+            {
+                // Microsoft documents created as the newly recycled Shell item,
+                // and NULL for a permanent deletion. Never claim the latter as success.
+                if (result != 0 || created == IntPtr.Zero) { Failed = true; return AbortRecycle; }
+                Recycled++;
+                return 0;
+            }
+            public int PreNewItem(uint flags, IntPtr destination, IntPtr name) { return AbortRecycle; }
+            public int PostNewItem(uint flags, IntPtr destination, IntPtr name, IntPtr templateName, uint attributes, int result, IntPtr created) { return AbortRecycle; }
+            public int UpdateProgress(uint total, uint done) { return 0; }
+            public int ResetTimer() { return 0; }
+            public int PauseTimer() { return 0; }
+            public int ResumeTimer() { return 0; }
+        }
         /// Moves files or folders to the Recycle Bin (can be restored from there).
         public static bool Recycle(IEnumerable<string> paths)
         {
@@ -71,7 +161,7 @@ namespace Kemas
         internal static bool RecycleWithNative(IEnumerable<string> paths, Func<List<string>, uint, bool> native)
         {
             if (native == null) return false;
-            return RecycleWithShell(paths, list => native(list, 0x40 | 0x10 | 0x4 | 0x400));
+            return RecycleWithShell(paths, list => native(list, RecycleOnlyFlags));
         }
         // Keep request validation testable without invoking destructive native operations.
         internal static bool RecycleWithShell(IEnumerable<string> paths, Func<List<string>, bool> shell)
@@ -93,8 +183,59 @@ namespace Kemas
         }
         static bool RecycleShell(List<string> list, uint flags)
         {
-            var op = new SHFILEOPSTRUCT { wFunc = 3, pFrom = string.Join("\0", list) + "\0\0", fFlags = (ushort)flags };
-            try { return SHFileOperation(ref op) == 0 && !op.fAnyOperationsAborted; } catch { return false; }
+            try
+            {
+                // The file table runs on a worker; create the COM operation on an STA.
+                if (System.Threading.Thread.CurrentThread.GetApartmentState() == System.Threading.ApartmentState.STA)
+                    return RecycleOnSta(list, flags);
+                bool result = false;
+                var thread = new System.Threading.Thread(() => { try { result = RecycleOnSta(list, flags); } catch { result = false; } });
+                thread.SetApartmentState(System.Threading.ApartmentState.STA);
+                thread.Start(); thread.Join();
+                return result;
+            }
+            catch { return false; }
+        }
+
+        static bool RecycleOnSta(List<string> list, uint flags)
+        {
+            IRecycleFileOperation operation = null;
+            var items = new List<IntPtr>();
+            var sinks = new List<RecycleProgressSink>();
+            try
+            {
+                operation = (IRecycleFileOperation)Activator.CreateInstance(Type.GetTypeFromCLSID(FileOperationClass, true));
+                if (operation.SetOperationFlags(flags) != 0) return false;
+                foreach (var path in list)
+                {
+                    var iid = ShellItemGuid;
+                    IntPtr item;
+                    if (SHCreateItemFromParsingName(path, IntPtr.Zero, ref iid, out item) != 0 || item == IntPtr.Zero)
+                    {
+                        if (item != IntPtr.Zero) Marshal.Release(item);
+                        return false;
+                    }
+                    items.Add(item);
+                    var sink = new RecycleProgressSink();
+                    sinks.Add(sink);
+                    if (operation.DeleteItem(item, sink) != 0) return false;
+                }
+                int performed = operation.PerformOperations();
+                bool aborted;
+                int abortStatus = operation.GetAnyOperationsAborted(out aborted);
+                return performed == 0 && abortStatus == 0 && !aborted &&
+                    sinks.All(sink => !sink.Failed && sink.Recycled == 1);
+            }
+            catch { return false; } // No fallback to a permanent deletion API.
+            finally
+            {
+                try { if (operation != null) Marshal.FinalReleaseComObject(operation); }
+                finally
+                {
+                    foreach (var item in items) Marshal.Release(item);
+                    GC.KeepAlive(sinks);
+                }
+            }
         }
         // Do not open files through redirected ancestors, including the leaf.
         static bool PlainDuplicatePath(string path)
