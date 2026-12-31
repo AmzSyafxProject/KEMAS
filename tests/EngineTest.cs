@@ -195,6 +195,26 @@ class T {
     Check(!FileOps.RecycleWithShell(new[]{recyclePresent,recycleMissing},nativeBoundary) && nativeCalls==0 &&
           File.Exists(recyclePresent), "S01 mixed missing recycle request skips entire request before native boundary");
     Check(!FileOps.RecycleWithShell(new[]{recyclePresent},items=>false), "S01 native recycle failure is not reported as success");
+    // SHFileOperation ignores undo for non-fully-qualified source names.
+    // All three names resolve to the same synthetic file, but none is safe
+    // to forward to the native shell. Never invoke the actual shell here.
+    var previousDirectory=Environment.CurrentDirectory;
+    try {
+      Environment.CurrentDirectory=recycleFixture;
+      var driveRelative=Path.GetPathRoot(recyclePresent).Substring(0,2)+"present.bin";
+      var rootRelative=recyclePresent.Substring(2);
+      Check(File.Exists("present.bin") && File.Exists(driveRelative) && File.Exists(rootRelative),
+            "S01 synthetic relative, drive-relative and root-relative paths resolve to fixture");
+      nativeCalls=0;
+      Check(!FileOps.RecycleWithShell(new[]{"present.bin"},nativeBoundary) && nativeCalls==0,
+            "S01 relative recycle source must not reach native shell");
+      nativeCalls=0;
+      Check(!FileOps.RecycleWithShell(new[]{driveRelative},nativeBoundary) && nativeCalls==0,
+            "S01 drive-relative recycle source must not reach native shell");
+      nativeCalls=0;
+      Check(!FileOps.RecycleWithShell(new[]{rootRelative},nativeBoundary) && nativeCalls==0,
+            "S01 root-relative recycle source must not reach native shell");
+    } finally { Environment.CurrentDirectory=previousDirectory; }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));
