@@ -934,6 +934,58 @@ class T {
     Check(restoredTimeResult.State==ItemState.Partial && restoredTimeResult.Freed==0 &&
       File.Exists(directTimestamp) && File.ReadAllText(directTimestamp)=="newest",
       "K-04 direct handle refuses changed file even when length and last-write timestamp restored");
+    // K-04 folder provider: preparation must not authorize newly discovered roots.
+    foreach (var folderCase in new[]{"replace","missing","late","redirect"})
+    {
+      var folderScope=Path.Combine(root,"folder-action-"+folderCase);
+      var folderParent=Path.Combine(folderScope,"parent");
+      var folderTarget=Path.Combine(folderParent,"Cache");
+      var folderMoved=Path.Combine(folderScope,"original");
+      var folderLate=Path.Combine(folderScope,"late");
+      var folderOutside=Path.Combine(folderScope,"outside");
+      Directory.CreateDirectory(folderTarget);
+      File.WriteAllText(Path.Combine(folderTarget,"target.bin"),"before");
+      bool junctionCreated=false;
+      var folderAction=new CleanTarget { Key="fixture",
+        Folders=()=>folderCase=="late" && Directory.Exists(folderLate) ? new[]{folderTarget,folderLate} : new[]{folderTarget},
+        Before=()=> {
+          if (folderCase=="replace") {
+            Directory.Move(folderTarget,folderMoved); Directory.CreateDirectory(folderTarget);
+            File.WriteAllText(Path.Combine(folderTarget,"target.bin"),"newest");
+          }
+          if (folderCase=="missing") Directory.Move(folderTarget,folderMoved);
+          if (folderCase=="late") { Directory.CreateDirectory(folderLate); File.WriteAllText(Path.Combine(folderLate,"late.bin"),"newest"); }
+          if (folderCase=="redirect") {
+            Directory.Move(folderParent,folderMoved);
+            Directory.CreateDirectory(Path.Combine(folderOutside,"Cache"));
+            File.WriteAllText(Path.Combine(folderOutside,"Cache","target.bin"),"newest");
+            using(var folderLinkProc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+              "/d /c mklink /J \""+folderParent+"\" \""+folderOutside+"\"") {UseShellExecute=false,CreateNoWindow=true})) {
+              folderLinkProc.WaitForExit();
+              junctionCreated=folderLinkProc.ExitCode==0 && Directory.Exists(folderParent) && (File.GetAttributes(folderParent)&FileAttributes.ReparsePoint)!=0;
+            }
+          }
+        }
+      };
+      try {
+        var folderResult=new Cleaner().Clean(folderAction);
+        if (folderCase=="late") {
+          Check(Directory.Exists(folderTarget) && !File.Exists(Path.Combine(folderTarget,"target.bin")) &&
+            File.Exists(Path.Combine(folderLate,"late.bin")) && File.ReadAllText(Path.Combine(folderLate,"late.bin"))=="newest" &&
+            folderResult.Freed==6,"K-04 folder action cleans measured root only and preserves late provider root");
+        } else {
+          var originalMarker=Path.Combine(folderMoved,folderCase=="redirect"?"Cache":"", "target.bin");
+          var candidateMarker=folderCase=="redirect"?Path.Combine(folderOutside,"Cache","target.bin"):Path.Combine(folderTarget,"target.bin");
+          if (folderCase=="redirect") Check(junctionCreated,"K-04 folder ancestor substitution junction fixture created");
+          Check(folderResult.State==ItemState.Partial && folderResult.Freed==0 &&
+            File.Exists(originalMarker) && File.ReadAllText(originalMarker)=="before" &&
+            (folderCase=="missing" || (File.Exists(candidateMarker) && File.ReadAllText(candidateMarker)=="newest")),
+            "K-04 folder action refuses changed measured root: "+folderCase);
+        }
+      } finally {
+        if (junctionCreated && Directory.Exists(folderParent)) Directory.Delete(folderParent,false);
+      }
+    }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
