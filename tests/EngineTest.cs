@@ -252,6 +252,34 @@ class T {
     Console.WriteLine("INFO native recycle result="+actualRecycleResult+", fixture remains="+File.Exists(actualRecyclePath));
     Check(actualRecycleResult && !File.Exists(actualRecyclePath),
           "S01 actual Windows shell reports recycled item and removes synthetic source");
+    // Native end-to-end duplicate groups: actual scanner, real bulk selection
+    // requests (including the retained row), validated action and Windows
+    // recycle-only adapter. Every input is a fresh isolated synthetic file.
+    foreach (int nativeGroupSize in new[]{2,3}) {
+      var nativeGroupDir=Path.Combine(root,"native-duplicate-group-"+nativeGroupSize);
+      Directory.CreateDirectory(nativeGroupDir);
+      var nativeGroupFiles=new List<FileInfo>();
+      for (int groupIndex=0;groupIndex<nativeGroupSize;groupIndex++) {
+        var groupPath=Path.Combine(nativeGroupDir,"copy-"+groupIndex+".bin");
+        File.WriteAllBytes(groupPath,sameBytes);
+        File.SetLastWriteTimeUtc(groupPath,DateTime.UtcNow.AddDays(-10+groupIndex));
+        nativeGroupFiles.Add(new FileInfo(groupPath));
+      }
+      var nativeGroupRows=FileOps.FindDuplicateRows(nativeGroupFiles,()=>false,(en,ms)=>en);
+      foreach (var nativeGroupRow in nativeGroupRows) nativeGroupRow.Sel=true;
+      var expectedOriginal=nativeGroupFiles[0].FullName;
+      Check(nativeGroupRows.Count==nativeGroupSize &&
+            nativeGroupRows.Count(groupItem=>groupItem.IsRetainedCopy && (string)groupItem.Tag==expectedOriginal && !groupItem.Sel)==1 &&
+            nativeGroupRows.Count(groupItem=>groupItem.Sel)==nativeGroupSize-1,
+            "S01 actual scanned "+nativeGroupSize+"-copy group retains original during bulk request");
+      int nativeGroupRecycled=nativeGroupRows.Count(groupItem=>FileOps.RecycleDuplicate(groupItem,
+            groupPaths=>FileOps.Recycle(groupPaths,groupMessage=>Console.WriteLine("INFO native duplicate group "+groupMessage))));
+      Check(nativeGroupRecycled==nativeGroupSize-1,
+            "S01 actual native action recycles only eligible "+nativeGroupSize+"-copy group members");
+      Check(File.Exists(expectedOriginal) && File.ReadAllBytes(expectedOriginal).SequenceEqual(sameBytes) &&
+            nativeGroupFiles.Skip(1).All(groupFile=>!File.Exists(groupFile.FullName)),
+            "S01 actual "+nativeGroupSize+"-copy group leaves exactly original bytes and no duplicate sources");
+    }
     // --- cleaner
     var junk=Path.Combine(root,"junk"); Directory.CreateDirectory(Path.Combine(junk,"sub","deep"));
     File.WriteAllText(Path.Combine(junk,"old.tmp"),new string('x',1000)); File.SetLastWriteTime(Path.Combine(junk,"old.tmp"),DateTime.Now.AddDays(-3));
