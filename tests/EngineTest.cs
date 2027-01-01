@@ -1241,6 +1241,38 @@ class T {
       foreach(var safeLink in safeLinks) Directory.Delete(safeLink,false);
       File.SetAttributes(safeSystem,File.GetAttributes(safeSystem)&~FileAttributes.System);
     }
+    // K-04 old-log age must be rechecked on the verified direct snapshot,
+    // not just the FileInfo returned by discovery.
+    foreach(var ageCase in new[]{"measure","before-capture","after-capture"})
+    {
+      var ageWin=Path.Combine(root,"cleaner-log-age-"+ageCase);
+      var ageCbs=Path.Combine(ageWin,"Logs","CBS");
+      Directory.CreateDirectory(ageCbs);
+      var ageOld=Path.Combine(ageCbs,"old.log");
+      var ageChanged=Path.Combine(ageCbs,"changed.log");
+      File.WriteAllText(ageOld,"old"); File.WriteAllText(ageChanged,"keep");
+      File.SetLastWriteTimeUtc(ageOld,DateTime.UtcNow.AddDays(-9));
+      File.SetLastWriteTimeUtc(ageChanged,DateTime.UtcNow.AddDays(-9));
+      int ageCalls=0;
+      var ageTarget=new CleanTarget {Key="logs",Files=()=> {
+        var ageOffered=Cleaner.OldLogsAt(ageWin).ToList();
+        if(++ageCalls==1 && ageCase!="after-capture")
+          File.SetLastWriteTimeUtc(ageChanged,DateTime.UtcNow);
+        return ageOffered;
+      },Before=()=> {
+        if(ageCase=="after-capture") File.SetLastWriteTimeUtc(ageChanged,DateTime.UtcNow);
+      }};
+      if(ageCase=="measure")
+        Check(new Cleaner().Measure(ageTarget)==3 && File.ReadAllText(ageChanged)=="keep" && File.Exists(ageOld),
+          "K-04 old log measure rechecks age after discovery");
+      else {
+        var ageResult=new Cleaner().Clean(ageTarget);
+        Check(ageResult.State==(ageCase=="after-capture"?ItemState.Partial:ItemState.Done) &&
+          ageResult.Freed==3 && !File.Exists(ageOld) && File.Exists(ageChanged) &&
+          File.ReadAllText(ageChanged)=="keep",
+          "K-04 old log cleanup preserves refreshed log: "+ageCase);
+      }
+    }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
