@@ -635,8 +635,8 @@ namespace Kemas
             A("set_confirm_d", "Show a summary before anything is removed.", "Tunjuk ringkasan sebelum apa-apa dibuang.");
             A("set_recent", "Keep recent temp files", "Simpan fail temp terkini");
             A("set_recent_d", "Skip temp files newer than 24 hours (safer for running installers).", "Langkau fail temp lebih baharu dari 24 jam (lebih selamat untuk pemasang yang sedang berjalan).");
-            A("set_restartdel", "Finish the job at restart", "Selesaikan semasa restart");
-            A("set_restartdel_d", "Temp files older than a day that are still in use are removed the next time Windows starts.", "Fail temp lebih dari sehari yang masih digunakan akan dibuang bila Windows dihidupkan semula.");
+            A("set_restartdel", "Cleanup at restart (paused)", "Pembersihan semasa mula semula (dijeda)");
+            A("set_restartdel_d", "Locked files are kept. Scan again after closing the app or restarting Windows; delayed deletion cannot verify file identity.", "Fail terkunci dikekalkan. Imbas semula selepas menutup aplikasi atau memulakan semula Windows; pemadaman tertunda tidak dapat mengesahkan identiti fail.");
             A("set_smartram", "Free RAM after Smart Clean", "Bebaskan RAM selepas Bersih Pintar");
             A("set_smartram_d", "Smart Clean also releases unused memory.", "Bersih Pintar turut melepaskan memori yang tidak digunakan.");
             A("set_updates", "Updates", "Kemas kini");

@@ -888,7 +888,8 @@ namespace Kemas
         // Root identity for standard Cleaner folder providers. Keep every
         // plain ancestor and the selected root open without delete sharing
         // during the measurement/action; child entries are a separate gate.
-        internal static bool WithPlainDirectory(string path, DuplicateFileIdentity? expected, Func<DuplicateFileIdentity, bool> work)
+        internal static bool WithPlainDirectory(string path, DuplicateFileIdentity? expected, Func<DuplicateFileIdentity, bool> work,
+            Dictionary<string, DuplicateFileIdentity> observed = null)
         {
             var held = new List<Microsoft.Win32.SafeHandles.SafeFileHandle>();
             try
@@ -901,20 +902,56 @@ namespace Kemas
                 DuplicateFileIdentity identity = default(DuplicateFileIdentity);
                 while (chain.Count != 0)
                 {
-                    var handle = CreateFileW(chain.Pop(), 0x80u, 0x3u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero);
+                    var component = chain.Pop();
+                    var handle = CreateFileW(component, 0x80u, 0x3u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero);
                     held.Add(handle);
                     CacheHandleInfo info;
                     if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info) ||
                         (info.Attributes & (uint)FileAttributes.Directory) == 0 ||
                         (info.Attributes & (uint)FileAttributes.ReparsePoint) != 0) return false;
-                    if (chain.Count == 0 &&
-                        (!GetFileInformationByHandleEx(handle, FileIdInfo, out identity, (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) ||
-                         (identity.FileIdLow == 0 && identity.FileIdHigh == 0))) return false;
+                    DuplicateFileIdentity previous = default(DuplicateFileIdentity);
+                    bool known = observed != null && observed.TryGetValue(component, out previous);
+                    if (chain.Count == 0 || known)
+                    {
+                        if (!GetFileInformationByHandleEx(handle, FileIdInfo, out identity, (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) ||
+                            (identity.FileIdLow == 0 && identity.FileIdHigh == 0) ||
+                            (known && !SameDuplicateIdentity(previous, identity))) return false;
+                    }
                 }
                 return (!expected.HasValue || SameDuplicateIdentity(expected.Value, identity)) && work(identity);
             }
             catch { return false; }
             finally { foreach (var handle in held) handle.Dispose(); }
+        }
+        // Caller holds the verified parent chain. Never delete an unmeasured
+        // directory or use recursive removal; the OS refuses nonempty deletion.
+        internal static bool DeleteMeasuredEmptyDirectory(string path, DuplicateFileIdentity expected,
+            Dictionary<string, DuplicateFileIdentity> observed, Func<bool> cancelled)
+        {
+            try
+            {
+                bool empty = false;
+                if (!WithPlainDirectory(path, expected, id =>
+                {
+                    empty = !Directory.EnumerateFileSystemEntries(path).Any();
+                    return true;
+                }, observed)) return false;
+                if (!empty) return true; // recent/protected/late children stay
+                if (cancelled != null && cancelled()) return false;
+                using (var handle = CreateFileW(path, 0x10080u, 0u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
+                {
+                    CacheHandleInfo info;
+                    DuplicateFileIdentity identity;
+                    if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info) ||
+                        (info.Attributes & (uint)FileAttributes.Directory) == 0 ||
+                        (info.Attributes & (uint)(FileAttributes.ReparsePoint | FileAttributes.ReadOnly)) != 0 ||
+                        !GetFileInformationByHandleEx(handle, FileIdInfo, out identity, (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) ||
+                        !SameDuplicateIdentity(identity, expected) || (cancelled != null && cancelled())) return false;
+                    byte delete = 1;
+                    return SetFileInformationByHandle(handle, 4 /* FileDispositionInfo */, ref delete, 1u);
+                }
+            }
+            catch { return false; }
         }
         internal static bool TryReadDirectItem(string path, out CacheItem item, bool fingerprint = false, Func<bool> cancelled = null)
         {

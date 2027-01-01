@@ -565,7 +565,8 @@ namespace Kemas
             sw("SetScanStart", v => { S.ScanOnStart = v; QueueSave(); });
             sw("SetConfirm", v => { S.ConfirmClean = v; QueueSave(); });
             sw("SetRecent", v => { S.SkipRecentTemp = v; QueueSave(); });
-            sw("SetRestartDel", v => { S.RemoveLockedAtRestart = v; QueueSave(); });
+            // Delayed path deletion cannot revalidate the measured file after reboot.
+            E<CheckBox>("SetRestartDel").IsEnabled = false;
             sw("SetSmartRam", v => { S.TrimRamOnSmart = v; QueueSave(); });
             sw("SetAutoUpdate", v => { S.AutoUpdate = v; QueueSave(); });
             E<TextBox>("SetName").TextChanged += (s, e) =>
@@ -620,7 +621,7 @@ namespace Kemas
             E<CheckBox>("SetScanStart").IsChecked = S.ScanOnStart;
             E<CheckBox>("SetConfirm").IsChecked = S.ConfirmClean;
             E<CheckBox>("SetRecent").IsChecked = S.SkipRecentTemp;
-            E<CheckBox>("SetRestartDel").IsChecked = S.RemoveLockedAtRestart;
+            E<CheckBox>("SetRestartDel").IsChecked = false;
             E<CheckBox>("SetSmartRam").IsChecked = S.TrimRamOnSmart;
             E<CheckBox>("SetAutoUpdate").IsChecked = S.AutoUpdate;
             E<TextBox>("SetName").Text = S.DisplayName ?? "";

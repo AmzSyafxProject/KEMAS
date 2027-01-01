@@ -163,7 +163,7 @@ namespace Kemas
         volatile bool cancel;
         public bool Cancel { get { return cancel; } set { cancel = value; toolCancel = value; } }
         public bool SkipRecentTemp = true;
-        public bool RemoveLockedAtRestart = true;   // old temp files that are in use go at the next restart
+        public bool RemoveLockedAtRestart = true;   // retained preference; unverified delayed deletion is disabled
         int locked, scheduled;
         static readonly string[] NeverClean;
 
@@ -445,6 +445,9 @@ namespace Kemas
             internal string Path;
             internal FileOps.DuplicateFileIdentity Id;
             internal long Bytes;
+            internal readonly List<FileOps.CacheItem> Files = new List<FileOps.CacheItem>();
+            internal readonly Dictionary<string, FileOps.DuplicateFileIdentity> Directories =
+                new Dictionary<string, FileOps.DuplicateFileIdentity>(StringComparer.OrdinalIgnoreCase);
         }
         public long Measure(CleanTarget t)
         {
@@ -479,9 +482,10 @@ namespace Kemas
                             if (full.Length <= 3 || NeverClean.Contains(Norm(full)) ||
                                 !FileOps.WithPlainDirectory(full, null, id =>
                                 {
-                                    size = TreeSize(full, cutoff);
-                                    if (Cancel) return false;
-                                    folders.Add(new FolderAction { Path = full, Id = id, Bytes = size });
+                                    var captured = CaptureFolder(full, id, cutoff);
+                                    if (captured == null) return false;
+                                    size = captured.Bytes;
+                                    folders.Add(captured);
                                     return true;
                                 }))
                             {
@@ -526,62 +530,94 @@ namespace Kemas
             catch { return true; }
             return false;
         }
-        bool TooRecent(FileSystemInfo f, bool isTemp)
+        // Capture a bounded set of eligible files and directory identities.
+        // Locked, redirected, protected and recent files are not authorized.
+        FolderAction CaptureFolder(string root, FileOps.DuplicateFileIdentity rootId, DateTime cutoff)
         {
-            return isTemp && SkipRecentTemp && f.LastWriteTime > DateTime.Now.AddHours(-24);
-        }
-
-        void RemoveTree(DirectoryInfo di, bool isTemp)
-        {
-            if (Cancel) return;
+            var folder = new FolderAction { Path = root, Id = rootId };
+            var pending = new Stack<string>();
+            pending.Push(root);
+            int examined = 0;
             try
             {
-                if (IsLink(di)) return; // Do not follow or delete redirected folders.
-                foreach (var f in di.GetFiles())
+                while (pending.Count != 0)
                 {
-                    if (Cancel) return;
-                    if (TooRecent(f, isTemp)) { continue; }
-                    DeleteFile(f, isTemp);
+                    if (Cancel) return null;
+                    var current = pending.Pop();
+                    if (!FileOps.WithPlainDirectory(current, current == root ? (FileOps.DuplicateFileIdentity?)rootId : null, id =>
+                    {
+                        folder.Directories.Add(current, id);
+                        foreach (var entry in Directory.EnumerateFileSystemEntries(current))
+                        {
+                            if (Cancel || ++examined > 100000) return false;
+                            var attributes = File.GetAttributes(entry);
+                            if ((attributes & FileAttributes.ReparsePoint) != 0) { locked++; continue; }
+                            if ((attributes & FileAttributes.Directory) != 0) { pending.Push(entry); continue; }
+                            if (IsProtectedFile(entry)) continue;
+                            FileOps.CacheItem metadata;
+                            if (!FileOps.TryReadDirectItem(entry, out metadata, false, () => Cancel)) { locked++; continue; }
+                            if (cutoff != default(DateTime) && metadata.Written > cutoff.ToUniversalTime().ToFileTimeUtc()) continue;
+                            FileOps.CacheItem measured;
+                            if (!FileOps.TryReadDirectItem(entry, out measured, true, () => Cancel)) { locked++; continue; }
+                            if (cutoff != default(DateTime) && measured.Written > cutoff.ToUniversalTime().ToFileTimeUtc()) continue;
+                            folder.Files.Add(measured);
+                            folder.Bytes += measured.Bytes;
+                        }
+                        return !Cancel;
+                    }, folder.Directories)) return null;
                 }
-                foreach (var d in di.GetDirectories()) { if (Cancel) return; RemoveTree(d, isTemp); }
-                if (!Cancel && di.GetFileSystemInfos().Length == 0) di.Delete();
+                return folder;
             }
-            catch { }
+            catch { return null; }
         }
 
-        void DeleteFile(FileInfo f, bool isTemp)
+        // Destructive action uses only the measured snapshot. All known
+        // directory ancestors are pinned and compared before each leaf action.
+        long ExecuteFolder(FolderAction folder)
         {
-            if (Cancel || IsLink(f) || IsProtectedFile(f.FullName)) return;
-            try { f.Attributes = FileAttributes.Normal; f.Delete(); return; }
-            catch { }
-            // in use right now: for temp files older than a day, let Windows remove them during the next restart
-            if (!Cancel && isTemp && RemoveLockedAtRestart && Native.IsWindows && f.LastWriteTime < DateTime.Now.AddHours(-24))
+            long removed = 0;
+            foreach (var file in folder.Files)
             {
-                try { if (Native.MoveFileEx(f.FullName, null, 4 /* MOVEFILE_DELAY_UNTIL_REBOOT */)) { scheduled++; return; } } catch { }
+                if (Cancel) break;
+                if (IsProtectedFile(file.Path)) continue;
+                var parent = Path.GetDirectoryName(file.Path);
+                FileOps.DuplicateFileIdentity expected;
+                if (!folder.Directories.TryGetValue(parent, out expected) ||
+                    !FileOps.WithPlainDirectory(parent, expected,
+                        id => FileOps.DeleteDirectItem(file, () => Cancel), folder.Directories)) locked++;
+                else removed += file.Bytes;
             }
-            locked++;
+            foreach (var child in folder.Directories.OrderByDescending(entry => entry.Key.Length))
+            {
+                if (Cancel) break;
+                if (StringComparer.OrdinalIgnoreCase.Equals(child.Key, folder.Path)) continue;
+                var parent = Path.GetDirectoryName(child.Key);
+                FileOps.DuplicateFileIdentity expected;
+                if (!folder.Directories.TryGetValue(parent, out expected) ||
+                    !FileOps.WithPlainDirectory(parent, expected,
+                        id => FileOps.DeleteMeasuredEmptyDirectory(child.Key, child.Value, folder.Directories, () => Cancel),
+                        folder.Directories)) locked++;
+            }
+            return removed;
         }
 
         public bool ClearFolder(string path, bool isTemp)
         {
             if (string.IsNullOrEmpty(path)) return false;
-            string full = Norm(path);
-            if (full.Length <= 3 || NeverClean.Contains(full)) return false;
-            var di = new DirectoryInfo(path);
-            if (!di.Exists) return false;
-            if (HasRedirectedAncestor(di)) { locked++; return false; }
             try
             {
-                foreach (var f in di.GetFiles())
+                string full = Path.GetFullPath(path).TrimEnd('\\', '/');
+                if (full.Length <= 3 || NeverClean.Contains(Norm(full)) || Cancel) return false;
+                var cutoff = isTemp && SkipRecentTemp ? DateTime.Now.AddHours(-24) : default(DateTime);
+                return FileOps.WithPlainDirectory(full, null, id =>
                 {
-                    if (Cancel) return true;
-                    if (TooRecent(f, isTemp)) continue;
-                    DeleteFile(f, isTemp);
-                }
+                    var folder = CaptureFolder(full, id, cutoff);
+                    if (folder == null) { locked++; return false; }
+                    ExecuteFolder(folder);
+                    return true;
+                });
             }
-            catch { }
-            try { foreach (var d in di.GetDirectories()) RemoveTree(d, isTemp); } catch { }
-            return true;
+            catch { return false; }
         }
 
         static readonly HashSet<string> AdminOnly = new HashSet<string> { "wintemp", "prefetch", "delivery", "logs", "winupdate", "dumps", "winsxs", "winold" };
@@ -638,7 +674,6 @@ namespace Kemas
                 if (!Cancel && t.Folders != null && !t.NoFolderClear)
                 {
                     started = true;
-                    var cutoff = isTemp && SkipRecentTemp ? DateTime.Now.AddHours(-24) : default(DateTime);
                     foreach (var folder in folderSnapshot)
                     {
                         if (Cancel) break;
@@ -647,12 +682,9 @@ namespace Kemas
                         if (!FileOps.WithPlainDirectory(folder.Path, folder.Id, id =>
                         {
                             if (Cancel) return false;
-                            long currentBefore = TreeSize(folder.Path, cutoff);
-                            if (Cancel || !ClearFolder(folder.Path, isTemp)) return false;
-                            long currentAfter = new Cleaner { SkipRecentTemp = SkipRecentTemp }.TreeSize(folder.Path, cutoff);
-                            folderRemoved += Math.Min(folder.Bytes, Math.Max(0, currentBefore - currentAfter));
+                            folderRemoved += ExecuteFolder(folder);
                             return true;
-                        })) locked++;
+                        }, folder.Directories)) locked++;
                     }
                 }
                 if (!Cancel && t.Files != null)
@@ -677,8 +709,8 @@ namespace Kemas
             // A separate non-cancelled measuring instance does not reset this operation's cancellation flag.
             long directAfter, folderAfter;
             t.Size = new Cleaner { SkipRecentTemp = SkipRecentTemp }.MeasureCore(t, null, null, out directAfter, out folderAfter);
-            // Scope changes alone are not evidence of removal. Folder values
-            // remain bounded, same-root before/after logical estimates.
+            // Scope changes alone are not evidence of removal. Folder and
+            // explicit-file bytes count only successful verified dispositions.
             r.Freed = Math.Max(0, (before - directBefore - folderBefore) - (t.Size - directAfter - folderAfter)) +
                 directRemoved + folderRemoved;
             if (t.MeasureByDrive) { r.Freed = Math.Max(0, FreeSpace() - driveBefore); t.Size = 0; }

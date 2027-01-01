@@ -1027,6 +1027,17 @@ class T {
           "K-04 folder child snapshot refuses changed entry: "+childCase);
       }
     }
+    var deferRoot=Path.Combine(root,"old-locked-temp");
+    Directory.CreateDirectory(deferRoot);
+    var deferFile=Path.Combine(deferRoot,"locked.tmp");
+    File.WriteAllText(deferFile,"old locked");
+    File.SetLastWriteTimeUtc(deferFile,DateTime.UtcNow.AddDays(-3));
+    using (var deferHeld=new FileStream(deferFile,FileMode.Open,FileAccess.ReadWrite,FileShare.None)) {
+      var deferResult=new Cleaner { RemoveLockedAtRestart=true }.Clean(new CleanTarget { Key="usertemp", Folders=()=>new[]{deferRoot} });
+      Check(deferResult.State==ItemState.Partial && deferResult.Scheduled==0 && deferResult.Freed==0 &&
+        File.Exists(deferFile),"K-04 locked old temp is not queued for unverified restart deletion");
+    }
+    Check(File.ReadAllText(deferFile)=="old locked","K-04 locked old temp content retained for later rescan");
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");

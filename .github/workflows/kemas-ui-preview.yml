@@ -58,6 +58,11 @@ jobs:
                     var main = new MainWin();
                     main.Build();
                     var w = main.W;
+                    var restartSetting = (CheckBox)w.FindName("SetRestartDel");
+                    if (restartSetting == null || restartSetting.IsEnabled || restartSetting.IsChecked == true ||
+                        !L.T("set_restartdel_d").Contains(mode == "dark" ? "Fail terkunci" : "Locked files"))
+                      throw new InvalidOperationException("Unverified restart deletion must be visibly paused.");
+                    Console.WriteLine("PASS Cleaner delayed restart deletion disabled with localized safety guidance.");
                     app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                     var cases = store ? new[] { "Dash:1200", "Clean:1200", "Startup:1200", "WinHealth:1200", "Restore:1200" } : new[] { "Dash:1200", "Dash:900", "Clean:1200" };
                     var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
