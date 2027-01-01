@@ -577,7 +577,7 @@ class T {
       emptyLateRow.Sel=true;
       var emptyLateFile=Path.Combine(emptyLateDir,"new.bin");
       bool emptyLateAttempted=false;
-      var emptyLateResult=FileOps.RecycleEmptyFolderNative(emptyLateRoot,emptyLateRow,message=>{
+      var emptyLateResult=FileOps.VerifyLegacyEmptyFolderNative(emptyLateRoot,emptyLateRow,message=>{
         Console.WriteLine("INFO native empty late "+message);
         if (emptyLateAttempted || !message.StartsWith(emptyLateHook,StringComparison.Ordinal)) return;
         File.WriteAllBytes(emptyLateFile,differentBytes);
@@ -594,7 +594,7 @@ class T {
     Directory.CreateDirectory(Path.Combine(emptyNativeDir,"nested"));
     var emptyNativeRow=FileOps.FindEmptyFolderRows(emptyNativeRoot,()=>false).Single(x=>(string)x.Tag==emptyNativeDir);
     emptyNativeRow.Sel=true;
-    Check(FileOps.RecycleEmptyFolderNative(emptyNativeRoot,emptyNativeRow,
+    Check(FileOps.VerifyLegacyEmptyFolderNative(emptyNativeRoot,emptyNativeRow,
       message=>Console.WriteLine("INFO native empty control "+message)) && !Directory.Exists(emptyNativeDir) && Directory.Exists(emptyNativeRoot),
       "S01 unchanged scanned empty tree recycles only selected directory using native guard");
     // Approved S01 scan-only scope: the production action must fail closed,

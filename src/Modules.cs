@@ -643,10 +643,19 @@ namespace Kemas
             }
             catch { return new List<ModRow>(); }
         }
+        // Empty Folders is scan-only until an atomic, safe directory action exists.
         internal static bool RecycleEmptyFolderNative(string root, ModRow row, Action<string> diagnostic = null)
+        {
+            return false;
+        }
+#if KEMAS_ENGINE_TESTS
+        // Preserve historical native handoff regressions on synthetic fixtures.
+        // Not compiled into either shipping edition or the UI preview executable.
+        internal static bool VerifyLegacyEmptyFolderNative(string root, ModRow row, Action<string> diagnostic = null)
         {
             return RecycleEmptyFolderCore(root, row, (paths, validate) => RecycleGuarded(paths, diagnostic, null, validate));
         }
+#endif
         // Non-destructive engine test seam, shares the same scope/identity checks.
         internal static bool RecycleEmptyFolder(string root, ModRow row, Func<IEnumerable<string>, bool> recycle)
         {
@@ -1668,7 +1677,7 @@ namespace Kemas
             Action doScan = null;
             Action doAct = () =>
             {
-                if (dg == null || dg.ItemsSource == null) return;
+                if (act == null || dg == null || dg.ItemsSource == null) return;
                 var sel = ((List<ModRow>)dg.ItemsSource).Where(r => r.CanSelect && r.Sel).ToList();
                 if (sel.Count == 0) { Toast(Tx("Tick the items first.", "Tandakan item dahulu."), "E7BA"); return; }
                 long sz = sel.Sum(r => r.Num);
@@ -1686,7 +1695,9 @@ namespace Kemas
             };
             doScan = () =>
             {
-                ModBegin(id, sub, Btn(Tx("Scan", "Imbas"), false, () => doScan()), Btn(actText, true, doAct));
+                var scanButton = Btn(Tx("Scan", "Imbas"), false, () => doScan());
+                if (act == null) ModBegin(id, sub, scanButton);
+                else ModBegin(id, sub, scanButton, Btn(actText, true, doAct));
                 ModBody(Loading(scanText));
                 List<ModRow> rows = null;
                 ModLoad(id, () => { rows = scan(() => false); }, () =>
@@ -1695,13 +1706,15 @@ namespace Kemas
                     if (rows.Count == 0)
                     {
                         dg = null;
-                        ModBody(EmptyState("E73E", Tx("Nothing to clean here", "Tiada apa untuk dibersihkan di sini"), string.Format(Tx("Checked at {0}. Scan again any time.", "Disemak pada {0}. Imbas semula bila-bila masa."), DateTime.Now.ToString("HH:mm")), Tx("Scan again", "Imbas semula"), () => doScan()));
+                        ModBody(EmptyState("E73E", act == null ? Tx("No folders found", "Tiada folder ditemui") : Tx("Nothing to clean here", "Tiada apa untuk dibersihkan di sini"), string.Format(Tx("Checked at {0}. Scan again any time.", "Disemak pada {0}. Imbas semula bila-bila masa."), DateTime.Now.ToString("HH:mm")), Tx("Scan again", "Imbas semula"), () => doScan()));
                         return;
                     }
-                    if (selectAllDefault) foreach (var r in rows) r.Sel = true;
-                    dg = Table(true, cols); dg.ItemsSource = rows;
+                    if (act != null && selectAllDefault) foreach (var r in rows) r.Sel = true;
+                    dg = Table(act != null, cols); dg.ItemsSource = rows;
                     dg.MouseDoubleClick += (s, e) => { var r = dg.SelectedItem as ModRow; if (r != null && r.Tag is string) OpenPath((string)r.Tag); };
-                    foot = Muted(rows.Count == 0 ? Tx("Nothing found.", "Tiada apa ditemui.") : string.Format(Tx("{0} found, {1} in total. Double-click a row to open its location.", "{0} ditemui, {1} keseluruhan. Klik dua kali untuk buka lokasi."), rows.Count, Fmt.Size(rows.Sum(r => r.Num))), 12);
+                    foot = Muted(act == null
+                        ? string.Format(Tx("{0} found. Double-click a row to open its location. No folders are removed.", "{0} ditemui. Klik dua kali untuk buka lokasi. Tiada folder dibuang."), rows.Count)
+                        : string.Format(Tx("{0} found, {1} in total. Double-click a row to open its location.", "{0} ditemui, {1} keseluruhan. Klik dua kali untuk buka lokasi."), rows.Count, Fmt.Size(rows.Sum(r => r.Num))), 12);
                     foot.Margin = new Thickness(10, 8, 10, 6);
                     curMod = modPages[id];
                     var old = modPages[id].Children.OfType<UIElement>().Where(c => Grid.GetRow(c) == 1).ToList();
@@ -1738,11 +1751,15 @@ namespace Kemas
 
         void ModEmpty()
         {
-            FileTable("Empty", Tx("Folders in your personal folders that contain no files at all. System and app folders are skipped.", "Folder peribadi yang langsung tiada fail. Folder sistem dan apps dilangkau."),
+            ModEmptyAt(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        }
+        // Explicit root allows the same page to be verified on synthetic fixtures.
+        internal void ModEmptyAt(string root)
+        {
+            FileTable("Empty", Tx("Scan only: find empty folders. Moving folders is paused for safety; system and app folders are skipped.", "Imbas sahaja: cari folder kosong. Pemindahan folder dijeda demi keselamatan; folder sistem dan aplikasi dilangkau."),
                 Tx("Looking for empty folders...", "Mencari folder kosong..."),
                 new[] { Tx("Folder", "Folder") + "|2", Tx("Location", "Lokasi") + "|5", Tx("Created", "Dicipta") },
-                cancel => FileOps.FindEmptyFolderRows(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), cancel), Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} empty folders to the Recycle Bin?", "Pindahkan {0} folder kosong ke Tong Kitar Semula?"),
-                sel => sel.Count(r => FileOps.RecycleEmptyFolderNative(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), r)));
+                cancel => FileOps.FindEmptyFolderRows(root, cancel), null, null, null);
         }
 
         void ModDownloads()

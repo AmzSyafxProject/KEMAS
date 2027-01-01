@@ -27,7 +27,7 @@ jobs:
           (Get-FileHash -Algorithm SHA256 'output\KEMAS-Preview.exe').Hash | Set-Content -Encoding ASCII output\KEMAS-Preview.exe.sha256
           & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:winexe /out:output\KEMAS-Setup-preview.exe @refs /resource:installer\logo.png,logo.png /resource:output\KEMAS-Preview.exe,KEMAS.exe /resource:output\KEMAS-Preview.exe.sha256,KEMAS.exe.sha256 installer\Setup.cs
           if ($LASTEXITCODE) { throw 'Installer build failed' }
-          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:exe /main:T /out:EngineTests.exe @refs @res @src tests\EngineTest.cs
+          & $csc /nologo /noconfig /nostdlib+ /langversion:7.3 /target:exe /define:KEMAS_ENGINE_TESTS /main:T /out:EngineTests.exe @refs @res @src tests\EngineTest.cs
           if ($LASTEXITCODE) { throw 'Engine tests failed to build' }
           & .\EngineTests.exe
           if ($LASTEXITCODE) { throw 'Engine regression tests failed' }
@@ -80,6 +80,43 @@ jobs:
                     if (originalBox.IsEnabled || originalBox.IsChecked == true || !duplicateBox.IsEnabled)
                       throw new InvalidOperationException("S01 retained duplicate checkbox is not protected, or an eligible row is disabled.");
                     Console.WriteLine("PASS S01 retained original checkbox disabled; eligible duplicate enabled.");
+                    // Exercise actual Empty Folders page against a dedicated synthetic root.
+                    var emptyUiRoot=Path.Combine(Path.GetTempPath(),"kemas-empty-ui-"+Guid.NewGuid().ToString("N"));
+                    var emptyUiChild=Path.Combine(emptyUiRoot,"empty");
+                    Directory.CreateDirectory(emptyUiChild);
+                    try {
+                      main.ModEmptyAt(emptyUiRoot);
+                      var loading=(System.Collections.Generic.Dictionary<string,int>)typeof(MainWin).GetField("modLoading",flags).GetValue(main);
+                      var emptyDeadline=DateTime.UtcNow.AddSeconds(20);
+                      while (loading["Empty"]>0 && DateTime.UtcNow<emptyDeadline) {
+                        w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
+                        System.Threading.Thread.Sleep(5);
+                      }
+                      if (loading["Empty"]!=0) throw new InvalidOperationException("Empty Folders synthetic scan timed out.");
+                      var pages=(System.Collections.Generic.Dictionary<string,Grid>)typeof(MainWin).GetField("modPages",flags).GetValue(main);
+                      var nodes=new System.Collections.Generic.Stack<DependencyObject>();
+                      nodes.Push(pages["Empty"]);
+                      DataGrid emptyGrid=null;
+                      int emptyButtons=0;
+                      bool scanOnlyNotice=false;
+                      while(nodes.Count>0) {
+                        var node=nodes.Pop();
+                        var button=node as Button;
+                        if(button!=null) {
+                          emptyButtons++;
+                          if (!object.Equals(button.Content,mode=="dark"?"Imbas":"Scan"))
+                            throw new InvalidOperationException("Unexpected Empty Folders action.");
+                        }
+                        var label=node as TextBlock;
+                        if(label!=null && label.Text.StartsWith(mode=="dark"?"Imbas sahaja:":"Scan only:",StringComparison.Ordinal)) scanOnlyNotice=true;
+                        if(node is DataGrid) emptyGrid=(DataGrid)node;
+                        foreach(var child in LogicalTreeHelper.GetChildren(node)) if(child is DependencyObject) nodes.Push((DependencyObject)child);
+                      }
+                      if(emptyButtons!=1 || !scanOnlyNotice || emptyGrid==null || emptyGrid.Columns.Count!=3 ||
+                         !object.Equals(emptyGrid.Columns[0].Header,"Folder") || emptyGrid.Items.Count!=1 || !Directory.Exists(emptyUiChild))
+                        throw new InvalidOperationException("S01 empty folders scan-only page did not show one synthetic result, localized notice, and scan-only toolbar.");
+                      Console.WriteLine("PASS S01 Empty Folders localized scan-only page; synthetic directory retained.");
+                    } finally { Directory.Delete(emptyUiRoot,true); }
                     foreach (var route in cases) {
                       var pair = route.Split(':');
                       var name = pair[0];
