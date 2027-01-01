@@ -1078,6 +1078,30 @@ class T {
     Check(!FileOps.DeleteDirectItem(knownItem,()=>++hashChecks>=3) && hashChecks>=3 &&
       File.Exists(hashCancelPath) && new FileInfo(hashCancelPath).Length==256*1024,
       "K-04 cancellation during exclusive fingerprint prevents deletion");
+    // K-04 overlapping folder providers: one logical scope, all declared roots retained.
+    foreach (var overlapCase in new[]{"parent-first","child-first","exact-budget"})
+    {
+      var overlapScope=Path.Combine(root,"cleaner-overlap-"+overlapCase);
+      var overlapParent=Path.Combine(overlapScope,"Cache");
+      var overlapMid=Path.Combine(overlapParent,"profiles");
+      var overlapChild=Path.Combine(overlapMid,"nested");
+      var overlapSibling=Path.Combine(overlapScope,"Cache2");
+      Directory.CreateDirectory(overlapChild); Directory.CreateDirectory(overlapSibling);
+      var overlapA=Path.Combine(overlapParent,"a.bin");
+      var overlapB=Path.Combine(overlapChild,"b.bin");
+      var overlapC=Path.Combine(overlapSibling,"c.bin");
+      File.WriteAllText(overlapA,"one"); File.WriteAllText(overlapB,"two"); File.WriteAllText(overlapC,"three");
+      var overlapTarget=new CleanTarget { Key="fixture", Folders=()=>overlapCase=="child-first"?
+        new[]{overlapChild,overlapSibling,overlapParent,overlapChild+Path.DirectorySeparatorChar}:
+        new[]{overlapParent,overlapChild,overlapSibling,overlapParent+Path.DirectorySeparatorChar} };
+      var overlapCleaner=new Cleaner { FolderEntryBudget=overlapCase=="exact-budget"?5:100 };
+      Check(overlapCleaner.Measure(overlapTarget)==11,"K-04 overlapping root measurement counts unique bytes: "+overlapCase);
+      var overlapResult=overlapCleaner.Clean(overlapTarget);
+      Check(overlapResult.State==ItemState.Done && overlapResult.Freed==11 &&
+        Directory.Exists(overlapParent) && Directory.Exists(overlapMid) && Directory.Exists(overlapChild) &&
+        Directory.Exists(overlapSibling) && !File.Exists(overlapA) && !File.Exists(overlapB) && !File.Exists(overlapC),
+        "K-04 overlapping roots clean once and retain declared roots: "+overlapCase);
+    }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
