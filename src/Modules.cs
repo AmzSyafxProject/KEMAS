@@ -948,6 +948,53 @@ namespace Kemas
         // successful result. Unrecognized entries are counted, never removed.
         internal static QuarantineInspection InspectQuarantine(string vault, string originalScope, Func<bool> cancelled, int maxEntries)
         {
+            return InspectQuarantineCore(vault, originalScope, cancelled, maxEntries, false);
+        }
+        // Read-only user-facing boundary. The known marker is ignored only
+        // while the identity-bound vault and marker are validated and pinned.
+        internal static QuarantineInspection InspectUserQuarantine(string profileRoot, Func<bool> cancelled, int maxEntries)
+        {
+            var result = new QuarantineInspection();
+            cancelled = cancelled ?? (() => false);
+            try
+            {
+                if (maxEntries <= 0 || cancelled() || !QuarantineOrdinaryPath(profileRoot)) return result;
+                var profile = NormalizeEmptyPath(profileRoot);
+                if (profile == null || RecoveryNameInPath(profile)) return result;
+                if (WithUserRecoveryVault(profile, false, vault =>
+                {
+                    result = InspectQuarantineCore(vault, profile, cancelled, maxEntries, true);
+                    return true;
+                })) return result;
+                // A missing vault is an empty inventory, not an error. Only
+                // report absence after pinning the existing profile and an
+                // actual not-found result; access/marker failures stay unknown.
+                bool absent = WithPlainDirectory(profile, null, profileId =>
+                {
+                    if ((File.GetAttributes(profile) & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0 ||
+                        cancelled()) return false;
+                    try { File.GetAttributes(Path.Combine(profile, RecoveryVaultName)); return false; }
+                    catch (FileNotFoundException) { return true; }
+                    catch (DirectoryNotFoundException) { return true; }
+                });
+                if (absent && !cancelled()) result.Complete = true;
+            }
+            catch { } // Unavailable or incomplete: never expose actionable rows.
+            return result;
+        }
+        internal static bool TryRestoreUserQuarantine(string profileRoot, Guid recordId)
+        {
+            try
+            {
+                if (recordId == Guid.Empty || !QuarantineOrdinaryPath(profileRoot)) return false;
+                var profile = NormalizeEmptyPath(profileRoot);
+                return profile != null && !RecoveryNameInPath(profile) &&
+                    WithUserRecoveryVault(profile, false, vault => TryRestoreQuarantinedDuplicate(vault, recordId, profile));
+            }
+            catch { return false; }
+        }
+        static QuarantineInspection InspectQuarantineCore(string vault, string originalScope, Func<bool> cancelled, int maxEntries, bool validatedMarker)
+        {
             var result = new QuarantineInspection();
             cancelled = cancelled ?? (() => false);
             try
@@ -968,6 +1015,7 @@ namespace Kemas
                         {
                             if (cancelled() || ++examined > maxEntries) return false;
                             var name = Path.GetFileName(entry);
+                            if (validatedMarker && StringComparer.Ordinal.Equals(name, RecoveryVaultMarker)) continue;
                             var ext = Path.GetExtension(name);
                             Guid id;
                             if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "N", out id) || id == Guid.Empty)
