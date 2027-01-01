@@ -770,7 +770,7 @@ class T {
     var wrappedCopy=Path.Combine(wrappedProfile,"copy.bin"); File.WriteAllBytes(wrappedCopy,sameBytes);
     File.SetLastWriteTimeUtc(wrappedKeep,DateTime.UtcNow.AddDays(-2));
     var wrappedRows=FileOps.FindDuplicateRows(new[]{new FileInfo(wrappedKeep),new FileInfo(wrappedCopy)},()=>false,(en,ms)=>en);
-    var wrappedRow=wrappedRows.First(r=>r.CanSelect); wrappedRow.Sel=true; var wrappedId=Guid.NewGuid();
+    var wrappedRow=wrappedRows.First(wrappedCandidate=>wrappedCandidate.CanSelect); wrappedRow.Sel=true; var wrappedId=Guid.NewGuid();
     Check(useVault(wrappedProfile,false,v=>FileOps.TryQuarantineDuplicate(wrappedRow,v,wrappedId)) &&
       File.Exists(wrappedKeep) && !File.Exists(wrappedCopy),"S01 prepared real quarantine in validated synthetic user vault");
     var extraEntry=Path.Combine(wrappedVault,"unknown.txt"); File.WriteAllText(extraEntry,"keep");
