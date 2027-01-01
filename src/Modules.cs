@@ -420,21 +420,23 @@ namespace Kemas
         static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file,
             int infoClass, IntPtr info, uint size);
 
-        // FILE_RENAME_INFO, with ReplaceIfExists=false and a relative leaf name
-        // resolved through the held destination directory handle. Marshal the
-        // pointer-sized fields explicitly for both 32- and 64-bit Windows.
+        // FILE_RENAME_INFO with ReplaceIfExists=false. The tested Windows
+        // runner rejected the relative RootDirectory form with ERROR_INVALID_PARAMETER;
+        // use the documented absolute-path form with RootDirectory=NULL while
+        // the complete destination ancestor chain and vault identity stay pinned.
+        // The source remains bound to its verified exclusive handle.
         static bool RenameDuplicateHandle(Microsoft.Win32.SafeHandles.SafeFileHandle source,
-            Microsoft.Win32.SafeHandles.SafeFileHandle destination, string leaf)
+            Microsoft.Win32.SafeHandles.SafeFileHandle destination, string fullPath)
         {
-            if (string.IsNullOrEmpty(leaf) || leaf != Path.GetFileName(leaf) || leaf.IndexOf(':') >= 0) return false;
-            var name = Encoding.Unicode.GetBytes(leaf);
+            if (!QuarantineOrdinaryPath(fullPath)) return false;
+            var name = Encoding.Unicode.GetBytes(fullPath);
             int rootOffset = IntPtr.Size, lengthOffset = rootOffset + IntPtr.Size, nameOffset = lengthOffset + 4;
             int size = checked(nameOffset + name.Length + 2);
             var info = Marshal.AllocHGlobal(size);
             try
             {
                 Marshal.Copy(new byte[size], 0, info, size);
-                Marshal.WriteIntPtr(info, rootOffset, destination.DangerousGetHandle());
+                // Zeroed RootDirectory means use the absolute destination path.
                 Marshal.WriteInt32(info, lengthOffset, name.Length);
                 Marshal.Copy(name, 0, IntPtr.Add(info, nameOffset), name.Length);
                 bool renamed = SetFileInformationByHandle(source, 3 /* FileRenameInfo */, info, (uint)size);
@@ -570,7 +572,7 @@ namespace Kemas
                                     // Optional fixture scheduling boundary; no
                                     // production caller supplies this callback.
                                     if (afterIntent != null) afterIntent();
-                                    return RenameDuplicateHandle(candidateHandle, vaultHandle, id + ".bin");
+                                    return RenameDuplicateHandle(candidateHandle, vaultHandle, Path.Combine(vault, id + ".bin"));
                                 });
                             }
                         }
