@@ -2405,7 +2405,7 @@ namespace Kemas
                 Ask(actText + "?", string.Format(confirmText, sel.Count, Fmt.Size(sz)), actText, recoveryMove ? "E777" : "E74D", !recoveryMove, () =>
                 {
                     int done = 0;
-                    Run(() => { done = act(sel); }, () =>
+                    RunMaintenance(() => { }, () => { done = act(sel); }, () =>
                     {
                         if (recoveryMove)
                         {
@@ -2424,12 +2424,21 @@ namespace Kemas
                             RefreshHistory();
                             doScan();
                         }
+                    }, err =>
+                    {
+                        // A worker may have completed some actions before failing.
+                        // Never report success or reuse the old selected snapshot.
+                        dg = null;
+                        int currentGen;
+                        if (currentPage == "Page" + id && modGen.TryGetValue(id, out currentGen) && currentGen == actionGen) doScan();
+                        Toast(Tx("The operation did not finish. Some files may have changed; check recovery and scan again before retrying.",
+                            "Operasi tidak selesai. Sesetengah fail mungkin telah berubah; semak pemulihan dan imbas semula sebelum mencuba lagi."), "E916");
                     });
                 });
             };
             doScan = () =>
             {
-                if (recoveryMove) dg = null; // no action on a stale scan while refreshing
+                dg = null; // no action on a stale scan while refreshing
                 var scanButton = Btn(Tx("Scan", "Imbas"), false, () => doScan());
                 var buttons = new List<Button> { scanButton };
                 if (act != null) buttons.Add(Btn(actText, true, doAct));
@@ -2533,7 +2542,7 @@ namespace Kemas
                     Tx("Restore", "Pulihkan"), "E777", false, () =>
                     {
                         bool restored = false;
-                        Run(() => { restored = FileOps.TryRestoreUserQuarantine(root, record.Id); }, () =>
+                        RunMaintenance(() => { }, () => { restored = FileOps.TryRestoreUserQuarantine(root, record.Id); }, () =>
                         {
                             int currentGen;
                             if (currentPage == "PageDupes" && modGen.TryGetValue("Dupes", out currentGen) && currentGen == viewGen)
@@ -2541,6 +2550,14 @@ namespace Kemas
                             Toast(restored ? Tx("File restored to its original location.", "Fail dipulihkan ke lokasi asal.") :
                                 Tx("File not restored. Recovery record retained; refresh before retrying.", "Fail tidak dipulihkan. Rekod pemulihan dikekalkan; muat semula sebelum mencuba lagi."),
                                 restored ? "E73E" : "E7BA");
+                        }, err =>
+                        {
+                            dg = null;
+                            int currentGen;
+                            if (currentPage == "PageDupes" && modGen.TryGetValue("Dupes", out currentGen) && currentGen == viewGen)
+                                ModDupesRecoveryAt(root);
+                            Toast(Tx("Restore did not finish. Check the original location and Recovery before retrying.",
+                                "Pemulihan tidak selesai. Semak lokasi asal dan Pemulihan sebelum mencuba lagi."), "E916");
                         });
                     });
             });
