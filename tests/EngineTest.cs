@@ -675,6 +675,78 @@ class T {
       File.ReadAllBytes((string)reconcileOccupiedRow.Tag).SequenceEqual(differentBytes) &&
       File.Exists(Path.Combine(quarantineVault,reconcileReadyId.ToString("N")+".bin")),
       "S01 reconciliation never deletes or alters recovery records or payloads");
+    // Reserved vault creation is a separate gate from native move/restore.
+    // Every profile scope below is synthetic, never Environment.UserProfile.
+    var vaultMethod=typeof(FileOps).GetMethod("WithUserRecoveryVault",
+      System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+    Func<string,bool,Func<string,bool>,bool> useVault=(scope,create,work)=>
+      vaultMethod!=null && (bool)vaultMethod.Invoke(null,new object[]{scope,create,work});
+    var safeProfile=Path.Combine(root,"recovery-profile"); Directory.CreateDirectory(safeProfile);
+    var safeVault=Path.Combine(safeProfile,".KEMAS-Recovery");
+    var safeMarker=Path.Combine(safeVault,".kemas-vault-v1");
+    bool vaultCalled=false;
+    Check(!useVault(safeProfile,false,v=>{vaultCalled=true;return true;}) &&
+      !vaultCalled && !Directory.Exists(safeVault),
+      "S01 missing vault read-only validation never creates storage");
+    Check(useVault(safeProfile,true,v=>{vaultCalled=StringComparer.OrdinalIgnoreCase.Equals(v,safeVault);return vaultCalled;}) &&
+      vaultCalled && Directory.Exists(safeVault) && File.Exists(safeMarker),
+      "S01 explicitly create reserved same-volume profile vault and durable marker");
+    byte[] safeMarkerBytes=File.Exists(safeMarker)?File.ReadAllBytes(safeMarker):new byte[]{1,2,3};
+    bool markerWriteDenied=false, vaultRenameDenied=false;
+    Check(useVault(safeProfile,false,v=>{
+      try { using(var f=new FileStream(safeMarker,FileMode.Open,FileAccess.Write,FileShare.Read)){} }
+      catch(IOException){markerWriteDenied=true;} catch(UnauthorizedAccessException){markerWriteDenied=true;}
+      try { Directory.Move(v,v+".parked"); }
+      catch(IOException){vaultRenameDenied=true;} catch(UnauthorizedAccessException){vaultRenameDenied=true;}
+      return true;
+    }) && markerWriteDenied && vaultRenameDenied && File.Exists(safeMarker) &&
+      File.ReadAllBytes(safeMarker).SequenceEqual(safeMarkerBytes),
+      "S01 existing vault marker and directory stay pinned throughout authorized work");
+    var occupiedProfile=Path.Combine(root,"recovery-occupied-profile");
+    var occupiedVault=Path.Combine(occupiedProfile,".KEMAS-Recovery");
+    Directory.CreateDirectory(occupiedVault);
+    var occupiedVaultFile=Path.Combine(occupiedVault,"keep.txt"); File.WriteAllText(occupiedVaultFile,"synthetic");
+    Check(!useVault(occupiedProfile,true,v=>true) && !File.Exists(Path.Combine(occupiedVault,".kemas-vault-v1")) &&
+      File.ReadAllText(occupiedVaultFile)=="synthetic",
+      "S01 refuses pre-existing unmarked reserved folder without adopting or modifying it");
+    var copiedMarkerProfile=Path.Combine(root,"recovery-copied-marker");
+    var copiedMarkerVault=Path.Combine(copiedMarkerProfile,".KEMAS-Recovery");
+    Directory.CreateDirectory(copiedMarkerVault);
+    File.WriteAllBytes(Path.Combine(copiedMarkerVault,".kemas-vault-v1"),safeMarkerBytes);
+    Check(!useVault(copiedMarkerProfile,true,v=>true),
+      "S01 marker copied to a different profile and vault identity is refused");
+    if(File.Exists(safeMarker)) File.WriteAllText(safeMarker,"invalid marker");
+    Check(!useVault(safeProfile,true,v=>true) && (!File.Exists(safeMarker)||File.ReadAllText(safeMarker)=="invalid marker"),
+      "S01 corrupted existing marker is rejected without overwrite or adoption");
+    var junctionProfile=Path.Combine(root,"recovery-junction-profile"); Directory.CreateDirectory(junctionProfile);
+    var junctionVault=Path.Combine(junctionProfile,".KEMAS-Recovery");
+    var junctionVaultTarget=Path.Combine(root,"recovery-junction-target"); Directory.CreateDirectory(junctionVaultTarget);
+    var junctionVaultMarker=Path.Combine(junctionVaultTarget,"sentinel.txt"); File.WriteAllText(junctionVaultMarker,"untouched");
+    try {
+      using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+        "/d /c mklink /J \""+junctionVault+"\" \""+junctionVaultTarget+"\"") {UseShellExecute=false,CreateNoWindow=true})) {
+        proc.WaitForExit();
+        Check(proc.ExitCode==0 && Directory.Exists(junctionVault) &&
+          (File.GetAttributes(junctionVault)&FileAttributes.ReparsePoint)!=0,"S01 synthetic recovery vault junction fixture created");
+      }
+      Check(!useVault(junctionProfile,true,v=>true) && !File.Exists(Path.Combine(junctionVaultTarget,".kemas-vault-v1")) &&
+        File.ReadAllText(junctionVaultMarker)=="untouched","S01 redirected vault is refused without writing target");
+    } finally {
+      if(Directory.Exists(junctionVault) && (File.GetAttributes(junctionVault)&FileAttributes.ReparsePoint)!=0) Directory.Delete(junctionVault,false);
+    }
+    var redirectedProfile=Path.Combine(root,"recovery-redirected-profile");
+    try {
+      using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+        "/d /c mklink /J \""+redirectedProfile+"\" \""+junctionVaultTarget+"\"") {UseShellExecute=false,CreateNoWindow=true})) {
+        proc.WaitForExit();
+        Check(proc.ExitCode==0 && Directory.Exists(redirectedProfile) &&
+          (File.GetAttributes(redirectedProfile)&FileAttributes.ReparsePoint)!=0,"S01 synthetic recovery scope junction fixture created");
+      }
+      Check(!useVault(redirectedProfile,true,v=>true) && !Directory.Exists(Path.Combine(junctionVaultTarget,".KEMAS-Recovery")),
+        "S01 redirected profile scope cannot create recovery vault in target");
+    } finally {
+      if(Directory.Exists(redirectedProfile) && (File.GetAttributes(redirectedProfile)&FileAttributes.ReparsePoint)!=0) Directory.Delete(redirectedProfile,false);
+    }
     // S01 RED: scan and pre-recycle both call the same empty-tree predicate.
     // Untrusted/unvisited descendants must not be treated as verified empty.
     var emptySafetyRoot=Path.Combine(root,"empty-safety");
