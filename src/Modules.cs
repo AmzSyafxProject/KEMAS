@@ -334,8 +334,9 @@ namespace Kemas
             return a.VolumeSerial == b.VolumeSerial && a.FileIdLow == b.FileIdLow && a.FileIdHigh == b.FileIdHigh;
         }
         // Duplicate action: compare actual bytes, not only the scan-time size or hash.
-        // Keep the retained file open without write/delete sharing while recycling the candidate.
-        // Production actions carry the verified identities into the Shell adapter.
+#if KEMAS_ENGINE_TESTS
+        // Historical Shell regression fixtures only: the path-based handoff
+        // cannot bind a move atomically to the verified file identity.
         internal static bool RecycleDuplicateNative(ModRow row, Action<string> diagnostic = null)
         {
             return RecycleDuplicateCore(row, (paths, validate) => RecycleGuarded(paths, diagnostic, null, validate));
@@ -407,6 +408,7 @@ namespace Kemas
             }
             catch { return false; } // Missing, unreadable, locked or ambiguous paths must not reach the shell.
         }
+#endif
         // Recovery intent is immutable and survives both successful moves and
         // interrupted/failed attempts. Restoration/reconciliation must validate
         // the recorded identities and digest before this feature is exposed.
@@ -1134,7 +1136,12 @@ namespace Kemas
         /// Walks the user profile (not AppData), skipping links and unreadable folders.
         public static IEnumerable<FileInfo> UserFiles(Func<bool> cancel)
         {
-            var root = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return UserFilesAt(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), cancel);
+        }
+        internal static IEnumerable<FileInfo> UserFilesAt(string root, Func<bool> cancel)
+        {
+            if (string.IsNullOrEmpty(root) || RecoveryPathProtected(root) ||
+                !WithPlainDirectory(root, null, id => true)) yield break;
             var stack = new Stack<string>(); stack.Push(root);
             while (stack.Count > 0)
             {
@@ -2354,7 +2361,7 @@ namespace Kemas
         }
 
         // shared: a scan that fills a checkable table, with a Recycle Bin action
-        void FileTable(string id, string sub, string scanText, string[] cols, Func<Func<bool>, List<ModRow>> scan, string actText, string confirmText, Func<List<ModRow>, int> act, bool selectAllDefault = false)
+        void FileTable(string id, string sub, string scanText, string[] cols, Func<Func<bool>, List<ModRow>> scan, string actText, string confirmText, Func<List<ModRow>, int> act, bool selectAllDefault = false, Func<Button> extraAction = null)
         {
             DataGrid dg = null; TextBlock foot = null;
             Action doScan = null;
@@ -2379,8 +2386,10 @@ namespace Kemas
             doScan = () =>
             {
                 var scanButton = Btn(Tx("Scan", "Imbas"), false, () => doScan());
-                if (act == null) ModBegin(id, sub, scanButton);
-                else ModBegin(id, sub, scanButton, Btn(actText, true, doAct));
+                var buttons = new List<Button> { scanButton };
+                if (act != null) buttons.Add(Btn(actText, true, doAct));
+                if (extraAction != null) buttons.Add(extraAction());
+                ModBegin(id, sub, buttons.ToArray());
                 ModBody(Loading(scanText));
                 List<ModRow> rows = null;
                 ModLoad(id, () => { rows = scan(() => false); }, () =>
@@ -2389,14 +2398,16 @@ namespace Kemas
                     if (rows.Count == 0)
                     {
                         dg = null;
-                        ModBody(EmptyState("E73E", act == null ? Tx("No folders found", "Tiada folder ditemui") : Tx("Nothing to clean here", "Tiada apa untuk dibersihkan di sini"), string.Format(Tx("Checked at {0}. Scan again any time.", "Disemak pada {0}. Imbas semula bila-bila masa."), DateTime.Now.ToString("HH:mm")), Tx("Scan again", "Imbas semula"), () => doScan()));
+                        ModBody(EmptyState("E73E", act == null ? (id == "Dupes" ? Tx("No duplicates found", "Tiada pendua ditemui") : Tx("No folders found", "Tiada folder ditemui")) : Tx("Nothing to clean here", "Tiada apa untuk dibersihkan di sini"), string.Format(Tx("Checked at {0}. Scan again any time.", "Disemak pada {0}. Imbas semula bila-bila masa."), DateTime.Now.ToString("HH:mm")), Tx("Scan again", "Imbas semula"), () => doScan()));
                         return;
                     }
                     if (act != null && selectAllDefault) foreach (var r in rows) r.Sel = true;
                     dg = Table(act != null, cols); dg.ItemsSource = rows;
                     dg.MouseDoubleClick += (s, e) => { var r = dg.SelectedItem as ModRow; if (r != null && r.Tag is string) OpenPath((string)r.Tag); };
                     foot = Muted(act == null
-                        ? string.Format(Tx("{0} found. Double-click a row to open its location. No folders are removed.", "{0} ditemui. Klik dua kali untuk buka lokasi. Tiada folder dibuang."), rows.Count)
+                        ? string.Format(id == "Dupes"
+                            ? Tx("{0} files found. Double-click a row to open its location. No files are moved.", "{0} fail ditemui. Klik dua kali untuk buka lokasi. Tiada fail dipindahkan.")
+                            : Tx("{0} found. Double-click a row to open its location. No folders are removed.", "{0} ditemui. Klik dua kali untuk buka lokasi. Tiada folder dibuang."), rows.Count)
                         : string.Format(Tx("{0} found, {1} in total. Double-click a row to open its location.", "{0} ditemui, {1} keseluruhan. Klik dua kali untuk buka lokasi."), rows.Count, Fmt.Size(rows.Sum(r => r.Num))), 12);
                     foot.Margin = new Thickness(10, 8, 10, 6);
                     curMod = modPages[id];
@@ -2425,11 +2436,101 @@ namespace Kemas
 
         void ModDupes()
         {
-            FileTable("Dupes", Tx("Identical files (same size and same content hash). The oldest copy in each group is protected and cannot be selected. Removed copies go to the Recycle Bin.", "Fail serupa (saiz dan hash kandungan sama). Salinan tertua setiap kumpulan dilindungi dan tidak boleh dipilih. Salinan dibuang ke Tong Kitar Semula."),
+            ModDupesAt(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        }
+        // Explicit root for synthetic Desktop/Store page verification. Until
+        // the profile-bound move action is verified, duplicate scan is read-only.
+        internal void ModDupesAt(string root)
+        {
+            FileTable("Dupes", Tx("Scan only: identical files with the oldest copy marked as protected. Moving duplicates is paused while recovery is verified.", "Imbas sahaja: fail serupa dengan salinan tertua ditanda sebagai dilindungi. Pemindahan pendua dijeda sementara pemulihan disahkan."),
                 Tx("Comparing files...", "Membandingkan fail..."),
                 new[] { Tx("Name", "Nama") + "|3", Tx("Folder", "Folder") + "|4", Tx("Size", "Saiz"), Tx("Group", "Kumpulan"), "!" + Tx("Copy", "Salinan") },
-                cancel => FileOps.FindDuplicateRows(FileOps.UserFiles(cancel), cancel, Tx), Tx("Move to Recycle Bin", "Pindah ke Tong Kitar"), Tx("Move {0} duplicate files ({1}) to the Recycle Bin?", "Pindahkan {0} fail pendua ({1}) ke Tong Kitar Semula?"),
-                sel => sel.Count(r => FileOps.RecycleDuplicateNative(r)));
+                cancel => FileOps.FindDuplicateRows(FileOps.UserFilesAt(root, cancel), cancel, Tx),
+                null, null, null, false, () => Btn(Tx("Recovery", "Pemulihan"), false, () => ModDupesRecoveryAt(root)));
+        }
+        string DuplicateRecoveryStatus(FileOps.QuarantineState state)
+        {
+            switch (state)
+            {
+                case FileOps.QuarantineState.Recoverable: return Tx("Ready to restore", "Sedia dipulihkan");
+                case FileOps.QuarantineState.OriginalOccupied: return Tx("Original path occupied", "Laluan asal telah diisi");
+                case FileOps.QuarantineState.AtOriginal: return Tx("At original location", "Di lokasi asal");
+                case FileOps.QuarantineState.OriginalParentUnavailable: return Tx("Original folder unavailable", "Folder asal tidak tersedia");
+                case FileOps.QuarantineState.PayloadConflict: return Tx("Quarantined file changed or inaccessible", "Fail kuarantin berubah atau tidak boleh dicapai");
+                case FileOps.QuarantineState.InvalidJournal: return Tx("Invalid recovery record", "Rekod pemulihan tidak sah");
+                case FileOps.QuarantineState.OrphanPayload: return Tx("No recovery record", "Tiada rekod pemulihan");
+                default: return Tx("Missing or unverified", "Hilang atau belum disahkan");
+            }
+        }
+        internal void ModDupesRecoveryAt(string root)
+        {
+            DataGrid dg = null;
+            int viewGen = 0;
+            var restore = Btn(Tx("Restore selected", "Pulihkan pilihan"), true, () =>
+            {
+                var row = dg == null ? null : dg.SelectedItem as ModRow;
+                var record = row == null ? null : row.Tag as FileOps.QuarantineRecord;
+                if (record == null || record.State != FileOps.QuarantineState.Recoverable) return;
+                Ask(Tx("Restore file?", "Pulihkan fail?"),
+                    string.Format(Tx("Restore this file to its original location? Nothing will be overwritten if that location becomes occupied.\n\n{0}",
+                        "Pulihkan fail ini ke lokasi asal? Tiada fail akan ditulis ganti jika lokasi itu telah diisi.\n\n{0}"), record.OriginalPath),
+                    Tx("Restore", "Pulihkan"), "E777", false, () =>
+                    {
+                        bool restored = false;
+                        Run(() => { restored = FileOps.TryRestoreUserQuarantine(root, record.Id); }, () =>
+                        {
+                            int currentGen;
+                            if (currentPage == "PageDupes" && modGen.TryGetValue("Dupes", out currentGen) && currentGen == viewGen)
+                                ModDupesRecoveryAt(root);
+                            Toast(restored ? Tx("File restored to its original location.", "Fail dipulihkan ke lokasi asal.") :
+                                Tx("File not restored. Recovery record retained; refresh before retrying.", "Fail tidak dipulihkan. Rekod pemulihan dikekalkan; muat semula sebelum mencuba lagi."),
+                                restored ? "E73E" : "E7BA");
+                        });
+                    });
+            });
+            restore.IsEnabled = false;
+            ModBegin("Dupes", Tx("Duplicate recovery: quarantined files remain on disk. Select a verified recoverable file to restore it without overwriting existing files.", "Pemulihan pendua: fail kuarantin kekal pada cakera. Pilih fail yang disahkan boleh dipulihkan tanpa menulis ganti fail sedia ada."),
+                Btn(Tx("Back to duplicates", "Kembali ke pendua"), false, () => ModDupesAt(root)),
+                Btn(Tx("Refresh", "Muat semula"), false, () => ModDupesRecoveryAt(root)), restore);
+            viewGen = modGen["Dupes"];
+            ModBody(Loading(Tx("Checking recovery records...", "Menyemak rekod pemulihan...")));
+            FileOps.QuarantineInspection inspection = null;
+            ModLoad("Dupes", () => { inspection = FileOps.InspectUserQuarantine(root, () => false, 10000); }, () =>
+            {
+                if (inspection == null || !inspection.Complete)
+                {
+                    ModBody(EmptyState("E7BA", Tx("Recovery inventory incomplete", "Inventori pemulihan tidak lengkap"),
+                        Tx("Recovery storage could not be fully verified. No restore is available. Files and records are left untouched; refresh to check again.",
+                            "Storan pemulihan tidak dapat disahkan sepenuhnya. Pemulihan tidak tersedia. Fail dan rekod tidak disentuh; muat semula untuk menyemak lagi.")));
+                    return;
+                }
+                var noteText = string.Format(Tx("{0} records. {1} unrecognized entries retained. Only verified recoverable files can be restored.",
+                    "{0} rekod. {1} entri tidak dikenali dikekalkan. Hanya fail yang disahkan boleh dipulihkan."),
+                    inspection.Records.Count, inspection.UnrecognizedEntries);
+                if (inspection.Records.Count == 0)
+                {
+                    ModBody(EmptyState("E777", Tx("No recovery records", "Tiada rekod pemulihan"), noteText));
+                    return;
+                }
+                var rows = inspection.Records.Select(record => new ModRow
+                {
+                    C0 = record.OriginalPath == null ? record.Id.ToString("N") : Path.GetFileName(record.OriginalPath),
+                    C1 = record.OriginalPath == null ? Tx("Unknown", "Tidak diketahui") : Path.GetDirectoryName(record.OriginalPath),
+                    C2 = record.OriginalPath == null ? "—" : Fmt.Size(record.Length),
+                    C3 = DuplicateRecoveryStatus(record.State), Tag = record
+                }).ToList();
+                dg = Table(false, Tx("File / record", "Fail / rekod") + "|3", Tx("Original folder", "Folder asal") + "|4", Tx("Size", "Saiz"), Tx("Status", "Status") + "|3");
+                dg.SelectionMode = DataGridSelectionMode.Single; dg.IsReadOnly = true; dg.CanUserAddRows = false;
+                dg.ItemsSource = rows; dg.SelectedIndex = -1;
+                dg.SelectionChanged += (s, e) =>
+                {
+                    var row = dg.SelectedItem as ModRow;
+                    var record = row == null ? null : row.Tag as FileOps.QuarantineRecord;
+                    restore.IsEnabled = record != null && record.State == FileOps.QuarantineState.Recoverable;
+                };
+                var note = Muted(noteText, 12); note.Margin = new Thickness(10, 8, 10, 6);
+                ModBody(TableCard(dg, note));
+            });
         }
 
         void ModEmpty()
