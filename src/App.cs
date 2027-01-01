@@ -43,11 +43,14 @@ namespace Kemas
             Func<string, bool> has = a => args.Any(x => string.Equals(x, a, StringComparison.OrdinalIgnoreCase));
             Portable = has("--portable");
 
+            // Scheduled execution bypasses the interactive instance guard, so
+            // enter its maintenance lease before even loading settings.
+            if (has("--autoclean") && !has("--uninstall")) return AutoClean.Run();
+
             Settings.Current = Settings.Load();
             L.Set(Settings.Current.Language);
 
             if (has("--uninstall")) return UninstallMode(has("--quiet"));
-            if (has("--autoclean")) return AutoClean.Run();
 
             bool created;
             mutex = new Mutex(true, "Local\\KEMAS_Instance_v3", out created);
@@ -241,8 +244,25 @@ namespace Kemas
     // ===================================================================== scheduled auto clean (runs without a window)
     public static class AutoClean
     {
-        public static int Run()
+        // Distinct nonzero result: competing maintenance means no work ran.
+        internal const int BusyExitCode = 2;
+
+        public static int Run() { return Run(RunCore); }
+
+        internal static int Run(Func<int> work)
         {
+            using (var lease = MaintenanceGate.TryAcquire())
+            {
+                if (lease == null) return BusyExitCode;
+                try { return work(); }
+                catch (Exception ex) { Log.Error("AutoClean", ex); return 1; }
+            }
+        }
+
+        static int RunCore()
+        {
+            Settings.Current = Settings.Load();
+            L.Set(Settings.Current.Language);
             long freed = 0;
             try
             {
