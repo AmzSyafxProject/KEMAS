@@ -289,9 +289,38 @@ namespace Kemas
         internal static IEnumerable<FileInfo> MemoryDumpsAt(string windows, int maxEntries = 100000)
         {
             var list = new List<FileInfo>();
-            try { var m = new FileInfo(Path.Combine(windows, "MEMORY.DMP")); if (m.Exists) list.Add(m); } catch { }
-            var lkr = Path.Combine(windows, "LiveKernelReports");
-            try { if (Directory.Exists(lkr)) list.AddRange(new DirectoryInfo(lkr).GetFiles("*.dmp", SearchOption.AllDirectories)); } catch { }
+            Action<string> offer = path =>
+            {
+                FileOps.CacheItem item;
+                if (FileOps.TryReadDirectItem(path, out item))
+                    list.Add(new FileInfo(item.Path));
+            };
+            // The single known dump is separate from the recursive report budget.
+            offer(Path.Combine(windows, "MEMORY.DMP"));
+            var pending = new Stack<string>();
+            pending.Push(Path.Combine(windows, "LiveKernelReports"));
+            var budget = new FolderBudget(maxEntries);
+            while (pending.Count != 0 && !budget.Exhausted)
+            {
+                var current = pending.Pop();
+                // Pin every plain ancestor while enumerating; check each leaf
+                // independently without following redirected paths.
+                FileOps.WithPlainDirectory(current, null, id =>
+                {
+                    foreach (var entry in Directory.EnumerateFileSystemEntries(current))
+                    {
+                        if (!budget.Take()) return false;
+                        var attributes = File.GetAttributes(entry);
+                        if ((attributes & FileAttributes.ReparsePoint) != 0) continue;
+                        if ((attributes & FileAttributes.Directory) != 0) pending.Push(entry);
+                        else if (StringComparer.OrdinalIgnoreCase.Equals(Path.GetExtension(entry), ".dmp")) offer(entry);
+                    }
+                    return true;
+                });
+            }
+            // Never return a partial provider snapshot for destructive action.
+            // MeasureCore reports a provider exception as locked/Partial during Clean.
+            if (budget.Exhausted) throw new CleanException("note_capture_budget");
             return list;
         }
 
