@@ -1309,10 +1309,12 @@ namespace Kemas
         {
             var p = plan.ToList();
             var groups = p.GroupBy(x => x.Folder).ToList();
-            ShowOverlay(L.T("ov_org"), L.T("ov_org_d"), groups.Select(g => Tuple.Create("org_" + g.Key, string.Format(L.T("n_files"), g.Key, g.Count()))).ToList());
             OrgOutcome res = null;
             var watch = Stopwatch.StartNew();
-            Run(() =>
+            RunMaintenance(() =>
+            {
+                ShowOverlay(L.T("ov_org"), L.T("ov_org_d"), groups.Select(g => Tuple.Create("org_" + g.Key, string.Format(L.T("n_files"), g.Key, g.Count()))).ToList());
+            }, () =>
             {
                 string lastFolder = null;
                 res = Organizer.Run(p, () => cancelFlag, (i, n, item) =>
@@ -1351,7 +1353,7 @@ namespace Kemas
                 TB("OrgSummary").Text = string.Format(L.T("organized_n"), res.Moved);
                 Log(string.Format(L.T("organized_n"), res.Moved));
                 if (res.Moved > 0) { History.Add("organize", L.T("hist_org"), string.Format(L.T("organized_n"), res.Moved), "", string.IsNullOrEmpty(res.UndoFile) ? "" : "org:" + res.UndoFile); RefreshHistory(); }
-            });
+            }, err => AbortOrganizerMaintenance(false));
         }
 
         void RequestUndo()
@@ -1362,9 +1364,11 @@ namespace Kemas
             int n = Organizer.UndoCount(f);
             Ask(L.T("undo_q"), string.Format(L.T("undo_q_d"), n), L.T("undo"), "E7A7", false, () =>
             {
-                ShowOverlay(L.T("ov_undo"), L.T("ov_undo_d"), new List<Tuple<string, string>> { Tuple.Create("undo", L.T("restore_item")) });
                 OrgOutcome res = null;
-                Run(() =>
+                RunMaintenance(() =>
+                {
+                    ShowOverlay(L.T("ov_undo"), L.T("ov_undo_d"), new List<Tuple<string, string>> { Tuple.Create("undo", L.T("restore_item")) });
+                }, () =>
                 {
                     Ui(() => SetOvItem("undo", ItemState.Working, L.T("restoring")));
                     res = Organizer.Undo(f, (i, total) => { if (i % 3 == 0 || i == total) Ui(() => OvProgress(i * 100.0 / total)); });
@@ -1388,8 +1392,32 @@ namespace Kemas
                     if (!pending) History.MarkUndone("org:" + f);
                     History.Add("undo", L.T("hist_undo_org"), string.Format(L.T("restored_n"), res.Moved));
                     RefreshHistory();
-                });
+                }, err => AbortOrganizerMaintenance(true));
             });
+        }
+
+        // An unexpected error may occur after a move or journal write. Never report
+        // zero changes or success in that case; require a fresh preview or recovery check.
+        void AbortOrganizerMaintenance(bool undo)
+        {
+            OvUntrack();
+            StopScene();
+            var overlay = E<Grid>("Overlay");
+            overlay.BeginAnimation(UIElement.OpacityProperty, null);
+            overlay.Visibility = Visibility.Collapsed;
+            engMode = "op"; engAgain = null; engFinish = null;
+            if (!undo)
+            {
+                plan = null;
+                E<DataGrid>("OrgGrid").ItemsSource = null;
+                TB("OrgSummary").Text = L.T("org_failed");
+            }
+            Toast(undo
+                ? Tx("Undo did not finish. Some files may have been restored; check Recovery before retrying.",
+                    "Buat asal tidak selesai. Sesetengah fail mungkin telah dipulihkan; semak Pemulihan sebelum mencuba lagi.")
+                : Tx("Organizing did not finish. Some files may have moved; preview again and check Recovery.",
+                    "Pengurusan fail tidak selesai. Sesetengah fail mungkin telah dipindahkan; pratonton semula dan semak Pemulihan."), "E916");
+            RefreshHistory();
         }
 
         // ================================================================ memory
