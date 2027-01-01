@@ -611,6 +611,70 @@ class T {
     Check(!restoreQuarantine(quarantineVault,restoreScopeId,root,null) &&
       !File.Exists((string)restoreScopeRow.Tag) && File.ReadAllBytes(restoreScopePayload).SequenceEqual(sameBytes),
       "S01 quarantine restore preserves payload when recovery journal is malformed");
+    // S01 read-only reconciliation from actual durable records. In particular
+    // never claim an interrupted intent meant the move completed.
+    var inspectQuarantineMethod=typeof(FileOps).GetMethod("InspectQuarantine",
+      System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+    Func<Func<bool>,int,object> inspectQuarantine=(cancel,budget)=>inspectQuarantineMethod==null?null:
+      inspectQuarantineMethod.Invoke(null,new object[]{quarantineVault,root,cancel,budget});
+    Func<object,bool> reconciliationComplete=scan=>scan!=null && (bool)scan.GetType().GetProperty("Complete").GetValue(scan,null);
+    Func<object,Guid,string> reconciliationState=(scan,id)=>{
+      if(scan==null) return "";
+      var list=(System.Collections.IEnumerable)scan.GetType().GetProperty("Records").GetValue(scan,null);
+      foreach(var record in list)
+        if((Guid)record.GetType().GetProperty("Id").GetValue(record,null)==id)
+          return record.GetType().GetProperty("State").GetValue(record,null).ToString();
+      return "";
+    };
+    var reconcileReadyRow=quarantineFixture(); var reconcileReadyId=Guid.NewGuid();
+    Check(quarantineMove(reconcileReadyRow,quarantineVault,reconcileReadyId,null),"S01 reconciliation recoverable fixture prepared");
+    var reconcileOccupiedRow=quarantineFixture(); var reconcileOccupiedId=Guid.NewGuid();
+    Check(quarantineMove(reconcileOccupiedRow,quarantineVault,reconcileOccupiedId,null),"S01 reconciliation occupied fixture prepared");
+    File.WriteAllBytes((string)reconcileOccupiedRow.Tag,differentBytes);
+    var reconcileInterruptedRow=quarantineFixture(); var reconcileInterruptedId=Guid.NewGuid();
+    var reconcileInterruptedJournal=Path.Combine(quarantineVault,reconcileInterruptedId.ToString("N")+".json");
+    Check(!quarantineMove(reconcileInterruptedRow,quarantineVault,reconcileInterruptedId,()=>{throw new IOException("synthetic interruption before move");}) &&
+      File.Exists(reconcileInterruptedJournal) && File.Exists((string)reconcileInterruptedRow.Tag),
+      "S01 reconciliation interrupted intent fixture retains exact source and journal");
+    var reconcileMissingRow=quarantineFixture(); var reconcileMissingId=Guid.NewGuid();
+    Check(quarantineMove(reconcileMissingRow,quarantineVault,reconcileMissingId,null),"S01 reconciliation missing fixture prepared");
+    File.Delete(Path.Combine(quarantineVault,reconcileMissingId.ToString("N")+".bin"));
+    var reconcileOrphanId=Guid.NewGuid();
+    var reconcileOrphanPath=Path.Combine(quarantineVault,reconcileOrphanId.ToString("N")+".bin");
+    File.WriteAllBytes(reconcileOrphanPath,sameBytes);
+    var reconcileScan=inspectQuarantine(()=>false,300);
+    Check(reconciliationComplete(reconcileScan) &&
+      reconciliationState(reconcileScan,reconcileReadyId)=="Recoverable" &&
+      reconciliationState(reconcileScan,reconcileOccupiedId)=="OriginalOccupied",
+      "S01 reconciliation distinguishes verified recoverable payload from occupied original path");
+    Check(reconciliationComplete(reconcileScan) &&
+      reconciliationState(reconcileScan,quarantineId)=="AtOriginal" &&
+      reconciliationState(reconcileScan,restoreRaceId)=="AtOriginal" &&
+      reconciliationState(reconcileScan,reconcileInterruptedId)=="AtOriginal",
+      "S01 reconciliation treats restored and interrupted-before-move records as at original, not proven restoration");
+    Check(reconciliationComplete(reconcileScan) &&
+      reconciliationState(reconcileScan,restoreParentId)=="OriginalParentUnavailable" &&
+      reconciliationState(reconcileScan,restoreChangedId)=="PayloadConflict" &&
+      reconciliationState(reconcileScan,restoreSwappedId)=="PayloadConflict" &&
+      reconciliationState(reconcileScan,quarantineRaceId)=="PayloadConflict",
+      "S01 reconciliation distinguishes unavailable parent and changed or substituted payloads");
+    Check(reconciliationComplete(reconcileScan) &&
+      reconciliationState(reconcileScan,restoreScopeId)=="InvalidJournal" &&
+      reconciliationState(reconcileScan,reconcileMissingId)=="MissingOrUnknown" &&
+      reconciliationState(reconcileScan,reconcileOrphanId)=="OrphanPayload",
+      "S01 reconciliation distinguishes malformed journal, missing payload and orphan bytes");
+    var reconcileCancelled=inspectQuarantine(()=>true,300);
+    var reconcileLimited=inspectQuarantine(()=>false,1);
+    Check(reconcileCancelled!=null && !reconciliationComplete(reconcileCancelled) &&
+      reconcileLimited!=null && !reconciliationComplete(reconcileLimited) &&
+      reconciliationState(reconcileLimited,reconcileReadyId)=="" &&
+      reconciliationState(reconcileCancelled,reconcileReadyId)=="",
+      "S01 reconciliation marks cancelled or budget-limited scan incomplete without actionable records");
+    Check(File.Exists(reconcileInterruptedJournal) && File.Exists(reconcileOrphanPath) &&
+      File.ReadAllBytes(reconcileOrphanPath).SequenceEqual(sameBytes) &&
+      File.ReadAllBytes((string)reconcileOccupiedRow.Tag).SequenceEqual(differentBytes) &&
+      File.Exists(Path.Combine(quarantineVault,reconcileReadyId.ToString("N")+".bin")),
+      "S01 reconciliation never deletes or alters recovery records or payloads");
     // S01 RED: scan and pre-recycle both call the same empty-tree predicate.
     // Untrusted/unvisited descendants must not be treated as verified empty.
     var emptySafetyRoot=Path.Combine(root,"empty-safety");
