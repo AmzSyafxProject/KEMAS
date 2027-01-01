@@ -508,7 +508,7 @@ namespace Kemas
         public long Measure(CleanTarget t)
         {
             long directBytes, folderBytes;
-            return MeasureCore(t, null, null, out directBytes, out folderBytes);
+            return MeasureCore(t, null, null, out directBytes, out folderBytes, out _);
         }
         // Walk path components rather than string prefixes (Cache and Cache2 are siblings).
         static bool CoveredByFolder(string full, HashSet<string> roots)
@@ -519,8 +519,9 @@ namespace Kemas
         }
         // Capture exactly the explicit files and folder roots measured for this execution.
         long MeasureCore(CleanTarget t, List<FileOps.CacheItem> snapshot, List<FolderAction> folders,
-            out long directBytes, out long folderBytes, FolderBudget budget = null)
+            out long directBytes, out long folderBytes, out bool captureFailed, FolderBudget budget = null)
         {
+            captureFailed = false;
             long total = 0;
             directBytes = 0;
             folderBytes = 0;
@@ -618,7 +619,13 @@ namespace Kemas
                     }
                 }
             }
-            catch { if (snapshot != null) locked++; }
+            catch
+            {
+                // A provider exception may leave earlier snapshots populated.
+                // Report incomplete capture so Clean refuses the entire target.
+                captureFailed = true;
+                if (snapshot != null) locked++;
+            }
             return total;
         }
 
@@ -771,15 +778,16 @@ namespace Kemas
             var folderSnapshot = new List<FolderAction>();
             long directBefore, folderBefore, directRemoved = 0, folderRemoved = 0;
             var budget = new FolderBudget(FolderEntryBudget);
-            long before = MeasureCore(t, directSnapshot, folderSnapshot, out directBefore, out folderBefore, budget);
+            bool captureFailed;
+            long before = MeasureCore(t, directSnapshot, folderSnapshot, out directBefore, out folderBefore, out captureFailed, budget);
             if (Cancel) { r.State = ItemState.Skipped; return r; }
-            if (budget.Exhausted)
+            if (budget.Exhausted || captureFailed)
             {
                 // An earlier complete root is not permission to run an
                 // incomplete target or its preparation/custom actions.
                 r.State = ItemState.Partial;
                 r.Locked = Math.Max(1, locked);
-                r.Notes.Add("note_capture_budget");
+                r.Notes.Add(budget.Exhausted ? "note_capture_budget" : "note_capture_failed");
                 return r;
             }
             long driveBefore = t.MeasureByDrive ? FreeSpace() : 0;
@@ -833,7 +841,7 @@ namespace Kemas
             // Never interpret a cancelled measurement as zero remaining bytes.
             // A separate non-cancelled measuring instance does not reset this operation's cancellation flag.
             long directAfter, folderAfter;
-            t.Size = new Cleaner { SkipRecentTemp = SkipRecentTemp }.MeasureCore(t, null, null, out directAfter, out folderAfter);
+            t.Size = new Cleaner { SkipRecentTemp = SkipRecentTemp }.MeasureCore(t, null, null, out directAfter, out folderAfter, out _);
             // Scope changes alone are not evidence of removal. Folder and
             // explicit-file bytes count only successful verified dispositions.
             r.Freed = Math.Max(0, (before - directBefore - folderBefore) - (t.Size - directAfter - folderAfter)) +
