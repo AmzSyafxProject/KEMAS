@@ -445,6 +445,7 @@ namespace Kemas
             internal string Path;
             internal FileOps.DuplicateFileIdentity Id;
             internal long Bytes;
+            internal HashSet<string> PreservedDirectories;
             internal readonly List<FileOps.CacheItem> Files = new List<FileOps.CacheItem>();
             internal readonly Dictionary<string, FileOps.DuplicateFileIdentity> Directories =
                 new Dictionary<string, FileOps.DuplicateFileIdentity>(StringComparer.OrdinalIgnoreCase);
@@ -453,6 +454,13 @@ namespace Kemas
         {
             long directBytes, folderBytes;
             return MeasureCore(t, null, null, out directBytes, out folderBytes);
+        }
+        // Walk path components rather than string prefixes (Cache and Cache2 are siblings).
+        static bool CoveredByFolder(string full, HashSet<string> roots)
+        {
+            for (var parent = Path.GetDirectoryName(full); !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
+                if (roots.Contains(parent)) return true;
+            return false;
         }
         // Capture exactly the explicit files and folder roots measured for this execution.
         long MeasureCore(CleanTarget t, List<FileOps.CacheItem> snapshot, List<FolderAction> folders,
@@ -469,12 +477,38 @@ namespace Kemas
                 if (t.Folders != null)
                 {
                     var seenFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                    foreach (var p in t.Folders())
+                    var coveredFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var preserved = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    IEnumerable<string> paths = t.Folders();
+                    if (!t.NoFolderClear)
+                    {
+                        // Snapshot provider roots before walking. Process ancestors first so a
+                        // successfully captured ancestor covers its nested declarations once.
+                        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var path in paths)
+                        {
+                            if (Cancel) return total;
+                            if (string.IsNullOrEmpty(path)) continue;
+                            var fullRoot = Path.GetFullPath(path).TrimEnd('\\', '/');
+                            if (fullRoot.Length <= 3 || NeverClean.Contains(Norm(fullRoot)))
+                            {
+                                if (folders != null) locked++;
+                                continue;
+                            }
+                            if (!roots.Add(fullRoot)) continue;
+                            // A declared nested root and all its ancestors must survive cleanup.
+                            for (var keep = fullRoot; !string.IsNullOrEmpty(keep); keep = Path.GetDirectoryName(keep))
+                                preserved.Add(keep);
+                        }
+                        paths = roots.OrderBy(path => path.Length);
+                    }
+                    foreach (var p in paths)
                     {
                         if (Cancel || (budget != null && budget.Exhausted)) break;
                         if (string.IsNullOrEmpty(p)) continue;
                         var full = Path.GetFullPath(p).TrimEnd('\\', '/');
                         if (!seenFolders.Add(full)) continue;
+                        if (!t.NoFolderClear && CoveredByFolder(full, coveredFolders)) continue;
                         long size = 0;
                         if (folders != null && !t.NoFolderClear)
                         {
@@ -485,6 +519,7 @@ namespace Kemas
                                     var captured = CaptureFolder(full, id, cutoff, budget);
                                     if (captured == null) return false;
                                     size = captured.Bytes;
+                                    captured.PreservedDirectories = preserved;
                                     folders.Add(captured);
                                     return true;
                                 }))
@@ -493,7 +528,13 @@ namespace Kemas
                                 continue;
                             }
                         }
-                        else size = TreeSize(p, cutoff);
+                        else
+                        {
+                            if (!t.NoFolderClear &&
+                                (!Directory.Exists(full) || HasRedirectedAncestor(new DirectoryInfo(full)))) continue;
+                            size = TreeSize(p, cutoff);
+                        }
+                        if (!t.NoFolderClear) coveredFolders.Add(full);
                         total += size;
                         if (!t.NoFolderClear) folderBytes += size;
                     }
@@ -604,7 +645,8 @@ namespace Kemas
             foreach (var child in folder.Directories.OrderByDescending(entry => entry.Key.Length))
             {
                 if (Cancel) break;
-                if (StringComparer.OrdinalIgnoreCase.Equals(child.Key, folder.Path)) continue;
+                if (StringComparer.OrdinalIgnoreCase.Equals(child.Key, folder.Path) ||
+                    (folder.PreservedDirectories != null && folder.PreservedDirectories.Contains(child.Key))) continue;
                 var parent = Path.GetDirectoryName(child.Key);
                 FileOps.DuplicateFileIdentity expected;
                 if (!folder.Directories.TryGetValue(parent, out expected) ||
