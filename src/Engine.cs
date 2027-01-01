@@ -374,13 +374,15 @@ namespace Kemas
             return list;
         }
 
-        public static IEnumerable<string> BrowserCaches()
+        public static IEnumerable<string> BrowserCaches() { return BrowserCachesAt(Local); }
+
+        internal static IEnumerable<string> BrowserCachesAt(string local)
         {
             var list = new List<string>();
             var chromium = new[] { @"Google\Chrome\User Data", @"Microsoft\Edge\User Data", @"BraveSoftware\Brave-Browser\User Data", @"Vivaldi\User Data" };
             foreach (var rel in chromium)
             {
-                var root = Path.Combine(Local, rel);
+                var root = Path.Combine(local, rel);
                 if (!Directory.Exists(root)) continue;
                 try
                 {
@@ -398,9 +400,9 @@ namespace Kemas
                     if (Directory.Exists(p)) list.Add(p);
                 }
             }
-            var opera = Path.Combine(Local, @"Opera Software\Opera Stable\Cache");
+            var opera = Path.Combine(local, @"Opera Software\Opera Stable\Cache");
             if (Directory.Exists(opera)) list.Add(opera);
-            var ff = Path.Combine(Local, @"Mozilla\Firefox\Profiles");
+            var ff = Path.Combine(local, @"Mozilla\Firefox\Profiles");
             if (Directory.Exists(ff))
                 try { foreach (var prof in Directory.GetDirectories(ff)) { var p = Path.Combine(prof, "cache2"); if (Directory.Exists(p)) list.Add(p); } } catch { }
             return list;

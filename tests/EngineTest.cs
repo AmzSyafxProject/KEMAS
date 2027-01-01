@@ -1102,6 +1102,48 @@ class T {
         Directory.Exists(overlapSibling) && !File.Exists(overlapA) && !File.Exists(overlapB) && !File.Exists(overlapC),
         "K-04 overlapping roots clean once and retain declared roots: "+overlapCase);
     }
+    // K-04 standard Cleaner browser provider must not discover redirected folders.
+    var browserLocal=Path.Combine(root,"cleaner-browser-local");
+    var browserChrome=Path.Combine(browserLocal,@"Google\Chrome\User Data");
+    var browserEdge=Path.Combine(browserLocal,@"Microsoft\Edge\User Data");
+    var browserFirefox=Path.Combine(browserLocal,@"Mozilla\Firefox\Profiles");
+    var browserOpera=Path.Combine(browserLocal,@"Opera Software\Opera Stable\Cache");
+    var browserGood=new[]{Path.Combine(browserChrome,"Default","Cache"),Path.Combine(browserChrome,"Default","Code Cache"),
+      Path.Combine(browserChrome,"Default","GPUCache"),Path.Combine(browserChrome,"ShaderCache"),
+      Path.Combine(browserChrome,"GrShaderCache"),Path.Combine(browserFirefox,"good","cache2")};
+    foreach(var browserGoodDir in browserGood) Directory.CreateDirectory(browserGoodDir);
+    var browserOutside=Path.Combine(root,"cleaner-browser-outside");
+    var browserAliases=new[]{browserEdge,Path.Combine(browserChrome,"Redirected"),Path.Combine(browserChrome,"Leaf","Cache"),
+      Path.Combine(browserFirefox,"redirected"),browserOpera};
+    var browserRedirected=new List<string>();
+    try {
+      for(int browserIndex=0;browserIndex<browserAliases.Length;browserIndex++){
+        var browserAlias=browserAliases[browserIndex];
+        var browserDest=Path.Combine(browserOutside,browserIndex.ToString());
+        Directory.CreateDirectory(Path.Combine(browserDest,"Default","Cache"));
+        Directory.CreateDirectory(Path.Combine(browserDest,"Cache"));
+        Directory.CreateDirectory(Path.Combine(browserDest,"cache2"));
+        Directory.CreateDirectory(Path.GetDirectoryName(browserAlias));
+        using(var browserProc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+          "/d /c mklink /J \""+browserAlias+"\" \""+browserDest+"\"") {UseShellExecute=false,CreateNoWindow=true})){
+          browserProc.WaitForExit();
+          bool browserMade=browserProc.ExitCode==0 && Directory.Exists(browserAlias) &&
+            (File.GetAttributes(browserAlias)&FileAttributes.ReparsePoint)!=0;
+          Check(browserMade,"K-04 standard browser discovery junction fixture "+browserIndex);
+          if(browserMade) browserRedirected.Add(browserAlias);
+        }
+      }
+      var browserFound=Cleaner.BrowserCachesAt(browserLocal).ToList();
+      Check(browserGood.All(x=>browserFound.Contains(x)),"K-04 ordinary standard browser cache names retained");
+      for(int browserIndex=0;browserIndex<browserAliases.Length;browserIndex++){
+        var browserAlias=browserAliases[browserIndex];
+        Check(!browserFound.Any(x=>StringComparer.OrdinalIgnoreCase.Equals(x,browserAlias) ||
+          x.StartsWith(browserAlias+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)),
+          "K-04 standard browser discovery refuses redirected root/profile/leaf "+browserIndex);
+      }
+    } finally {
+      foreach(var browserAlias in browserRedirected) Directory.Delete(browserAlias,false);
+    }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
