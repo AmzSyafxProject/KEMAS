@@ -427,6 +427,74 @@ jobs:
                       dupUiPageField.SetValue(main,dupUiPriorPage);
                       Directory.Delete(dupUiRoot,true);
                     }
+                    // S02 confirmed Shredder: only a disposable synthetic file is selected.
+                    var shredUiRoot=Path.Combine(Path.GetTempPath(),"kemas-shred-ui-"+Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(shredUiRoot);
+                    var shredUiPath=Path.Combine(shredUiRoot,"fixture.bin");
+                    File.WriteAllText(shredUiPath,"S02 disposable Shredder fixture");
+                    var shredUiBytes=File.ReadAllBytes(shredUiPath);
+                    var shredUiList=(System.Collections.Generic.List<ModRow>)typeof(MainWin).GetField("shredList",flags).GetValue(main);
+                    var shredUiOriginalList=shredUiList.ToList();
+                    var shredUiMethod=typeof(MainWin).GetMethod("ModShredder",flags);
+                    var shredUiPageField=typeof(MainWin).GetField("currentPage",flags);
+                    var shredUiPriorPage=shredUiPageField.GetValue(main);
+                    byte[] shredUiHistory=File.Exists(History.FilePath)?File.ReadAllBytes(History.FilePath):null;
+                    Func<bool> shredUiHistoryUnchanged=()=>File.Exists(History.FilePath)==(shredUiHistory!=null) &&
+                      (shredUiHistory==null || File.ReadAllBytes(History.FilePath).SequenceEqual(shredUiHistory));
+                    try {
+                      FileOps.CacheItem shredUiSnapshot;
+                      if(!FileOps.TryReadDirectItem(shredUiPath,out shredUiSnapshot))
+                        throw new InvalidOperationException("S02 synthetic Shredder snapshot unavailable.");
+                      var shredUiRow=new ModRow {Tag=shredUiPath,C0="fixture.bin",C1=shredUiRoot,
+                        C2=Fmt.Size(shredUiSnapshot.Bytes),Num=shredUiSnapshot.Bytes,ShredSnapshot=shredUiSnapshot};
+                      shredUiList.Clear(); shredUiList.Add(shredUiRow);
+                      shredUiPageField.SetValue(main,"PageShredder");
+                      shredUiMethod.Invoke(main,null);
+                      var shredUiPages=(System.Collections.Generic.Dictionary<string,Grid>)typeof(MainWin).GetField("modPages",flags).GetValue(main);
+                      Func<Button> getShredUiButton=()=>{
+                        var pending=new System.Collections.Generic.Stack<DependencyObject>();
+                        pending.Push(shredUiPages["Shredder"]);
+                        while(pending.Count>0) {
+                          var node=pending.Pop(); var btn=node as Button;
+                          if(btn!=null && object.Equals(btn.Content,mode=="dark"?"Musnahkan selamanya":"Shred permanently")) return btn;
+                          foreach(var child in LogicalTreeHelper.GetChildren(node)) if(child is DependencyObject) pending.Push((DependencyObject)child);
+                        }
+                        return null;
+                      };
+                      var shredUiButton=getShredUiButton();
+                      if(shredUiButton==null) throw new InvalidOperationException("S02 actual Shredder button missing.");
+                      shredUiButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                      ((Button)w.FindName("BtnDialogNo")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                      if(!File.ReadAllBytes(shredUiPath).SequenceEqual(shredUiBytes) ||
+                         shredUiList.Count!=1 || !shredUiHistoryUnchanged())
+                        throw new InvalidOperationException("S02 Shredder cancellation mutated synthetic file/list/history.");
+                      bool shredUiConflicted=false;
+                      using(var heldShred=MaintenanceGate.TryAcquire()) {
+                        if(heldShred==null) throw new InvalidOperationException("S02 Shredder fixture lease unavailable.");
+                        shredUiButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        bool entered=(bool)busyField.GetValue(main);
+                        drain();
+                        shredUiConflicted=entered || !File.Exists(shredUiPath) || !File.ReadAllBytes(shredUiPath).SequenceEqual(shredUiBytes) ||
+                          shredUiList.Count!=1 || !object.ReferenceEquals(shredUiList[0],shredUiRow) || !shredUiHistoryUnchanged();
+                        if(!shredUiConflicted) Console.WriteLine("PASS S02 actual Shredder refuses held lease and preserves synthetic bytes, list, history.");
+                      }
+                      if(File.Exists(shredUiPath)) {
+                        getShredUiButton().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); drain();
+                      }
+                      if(File.Exists(shredUiPath) || shredUiList.Count!=0 || AutoClean.Run(()=>17)!=17)
+                        throw new InvalidOperationException("S02 actual Shredder free confirmation did not finish synthetic file or release lease.");
+                      Console.WriteLine("PASS S02 actual confirmed Shredder removes only synthetic file and releases lease.");
+                      if(shredUiConflicted) throw new InvalidOperationException("S02 actual Shredder accepted conflicting lease or changed file, list, history.");
+                    } finally {
+                      shredUiList.Clear(); shredUiList.AddRange(shredUiOriginalList);
+                      shredUiPageField.SetValue(main,shredUiPriorPage);
+                      if(Directory.Exists(shredUiRoot)) Directory.Delete(shredUiRoot,true);
+                      if(shredUiHistory==null) { if(File.Exists(History.FilePath)) File.Delete(History.FilePath); }
+                      else File.WriteAllBytes(History.FilePath,shredUiHistory);
+                      typeof(MainWin).GetMethod("RefreshHistory",flags).Invoke(main,null);
+                    }
                     foreach (var route in cases) {
                       var pair = route.Split(':');
                       var name = pair[0];
