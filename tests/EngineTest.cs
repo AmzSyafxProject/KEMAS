@@ -1,4 +1,11 @@
 using System; using System.IO; using System.Linq; using System.Collections.Generic; using Kemas; using System.Runtime.InteropServices;
+[System.Runtime.Serialization.DataContract]
+class QuarantineJournalFixture {
+  [System.Runtime.Serialization.DataMember] public int Version;
+  [System.Runtime.Serialization.DataMember] public string Id, OriginalPath, Digest;
+  [System.Runtime.Serialization.DataMember] public long Length;
+  [System.Runtime.Serialization.DataMember] public ulong VolumeSerial, FileIdLow, FileIdHigh, ParentVolumeSerial, ParentIdLow, ParentIdHigh;
+}
 class T {
   static List<string> CleanTargetsDefaults(){ return Cleaner.CreateTargets().Where(x=>x.Default).Select(x=>x.Key).ToList(); }
   static IEnumerable<TItem> IncompleteProvider<TItem>(TItem first) { yield return first; throw new IOException("fixture provider failed"); }
@@ -441,6 +448,83 @@ class T {
       Check(File.Exists(expectedOriginal) && File.ReadAllBytes(expectedOriginal).SequenceEqual(sameBytes) &&
             nativeGroupFiles.Skip(1).All(groupFile=>!File.Exists(groupFile.FullName)),
             "S01 actual "+nativeGroupSize+"-copy group leaves exactly original bytes and no duplicate sources");
+    }
+    // S01 new quarantine slice: no production UI calls this API yet. Use
+    // reflection in RED so the new API's absence is a behavioral test failure
+    // rather than a compiler error. All paths are isolated synthetic fixtures.
+    var quarantineMethod=typeof(FileOps).GetMethod("TryQuarantineDuplicate",
+      System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+    Func<ModRow,string,Guid,Action,bool> quarantineMove=(row,vault,id,afterIntent)=>
+      quarantineMethod!=null && (bool)quarantineMethod.Invoke(null,new object[]{row,vault,id,afterIntent});
+    var quarantineVault=Path.Combine(root,"quarantine-vault"); Directory.CreateDirectory(quarantineVault);
+    Func<ModRow> quarantineFixture=()=>{
+      var folder=Path.Combine(root,"quarantine-source-"+Guid.NewGuid().ToString("N"));
+      Directory.CreateDirectory(folder);
+      var original=Path.Combine(folder,"original.bin"); var copy=Path.Combine(folder,"copy.bin");
+      File.WriteAllBytes(original,sameBytes); File.WriteAllBytes(copy,sameBytes);
+      File.SetLastWriteTimeUtc(original,DateTime.UtcNow.AddDays(-2));
+      return scannedAction(original,copy);
+    };
+    var quarantineRow=quarantineFixture(); var quarantineId=Guid.NewGuid();
+    var quarantinePath=Path.Combine(quarantineVault,quarantineId.ToString("N")+".bin");
+    var quarantineJournal=Path.Combine(quarantineVault,quarantineId.ToString("N")+".json");
+    var quarantineSource=(string)quarantineRow.Tag;
+    bool intentObserved=false, sourceSwapDenied=false;
+    var quarantineResult=quarantineMove(quarantineRow,quarantineVault,quarantineId,()=>{
+      // At the actual final move boundary the complete journal must already
+      // be readable, the source must still exist and a path swap must fail.
+      if(File.Exists(quarantineJournal)) {
+        var intent=Json.Read<QuarantineJournalFixture>(File.ReadAllText(quarantineJournal));
+        intentObserved=intent!=null && intent.Version==1 && intent.Id==quarantineId.ToString("N") &&
+          intent.OriginalPath==quarantineSource && intent.Length==sameBytes.Length && intent.Digest==quarantineRow.DuplicateDigest &&
+          intent.VolumeSerial==quarantineRow.DuplicateFileId.VolumeSerial &&
+          intent.FileIdLow==quarantineRow.DuplicateFileId.FileIdLow && intent.FileIdHigh==quarantineRow.DuplicateFileId.FileIdHigh &&
+          intent.ParentVolumeSerial==intent.VolumeSerial && (intent.ParentIdLow!=0 || intent.ParentIdHigh!=0) &&
+          File.Exists(quarantineSource) && !File.Exists(quarantinePath);
+      }
+      try { File.Move(quarantineSource,quarantineSource+".parked"); }
+      catch(IOException) { sourceSwapDenied=true; } catch(UnauthorizedAccessException) { sourceSwapDenied=true; }
+    });
+    Check(intentObserved && sourceSwapDenied,"S01 quarantine durably records intent before move and denies source path swap on verified handle");
+    FileOps.CacheItem quarantinedItem;
+    Check(quarantineResult && File.Exists(quarantinePath) && !File.Exists(quarantineSource) &&
+      File.ReadAllBytes(quarantinePath).SequenceEqual(sameBytes) &&
+      FileOps.TryReadDirectItem(quarantinePath,out quarantinedItem) &&
+      quarantinedItem.Id.VolumeSerial==quarantineRow.DuplicateFileId.VolumeSerial &&
+      quarantinedItem.Id.FileIdLow==quarantineRow.DuplicateFileId.FileIdLow &&
+      quarantinedItem.Id.FileIdHigh==quarantineRow.DuplicateFileId.FileIdHigh &&
+      File.Exists(quarantineRow.DuplicateRetainedPath) && File.ReadAllBytes(quarantineRow.DuplicateRetainedPath).SequenceEqual(sameBytes),
+      "S01 quarantine moves the exact verified file identity, preserving retained original and bytes");
+    var quarantineRaceRow=quarantineFixture(); var quarantineRaceId=Guid.NewGuid();
+    var quarantineRacePayload=Path.Combine(quarantineVault,quarantineRaceId.ToString("N")+".bin");
+    var quarantineRaceIntent=Path.Combine(quarantineVault,quarantineRaceId.ToString("N")+".json");
+    bool quarantineRaceInjected=false;
+    var quarantineRaceResult=quarantineMove(quarantineRaceRow,quarantineVault,quarantineRaceId,()=>{
+      File.WriteAllBytes(quarantineRacePayload,differentBytes); quarantineRaceInjected=true;
+    });
+    Check(quarantineRaceInjected && !quarantineRaceResult && File.Exists(quarantineRaceIntent) &&
+      File.ReadAllBytes(quarantineRacePayload).SequenceEqual(differentBytes) &&
+      File.ReadAllBytes((string)quarantineRaceRow.Tag).SequenceEqual(sameBytes),
+      "S01 quarantine refuses a late destination collision without overwriting or losing either file");
+    var journalCollisionRow=quarantineFixture(); var journalCollisionId=Guid.NewGuid();
+    var journalCollisionPath=Path.Combine(quarantineVault,journalCollisionId.ToString("N")+".json");
+    File.WriteAllText(journalCollisionPath,"existing journal fixture");
+    Check(!quarantineMove(journalCollisionRow,quarantineVault,journalCollisionId,null) &&
+      File.ReadAllText(journalCollisionPath)=="existing journal fixture" &&
+      !File.Exists(Path.Combine(quarantineVault,journalCollisionId.ToString("N")+".bin")) &&
+      File.ReadAllBytes((string)journalCollisionRow.Tag).SequenceEqual(sameBytes),
+      "S01 quarantine refuses existing journal without overwriting or moving the source");
+    var changedQuarantineRow=quarantineFixture(); var changedQuarantineId=Guid.NewGuid();
+    File.WriteAllBytes((string)changedQuarantineRow.Tag,differentBytes);
+    Check(!quarantineMove(changedQuarantineRow,quarantineVault,changedQuarantineId,null) &&
+      File.ReadAllBytes((string)changedQuarantineRow.Tag).SequenceEqual(differentBytes) &&
+      !File.Exists(Path.Combine(quarantineVault,changedQuarantineId.ToString("N")+".json")),
+      "S01 quarantine refuses same-size changed candidate before writing recovery intent");
+    var lockedQuarantineRow=quarantineFixture(); var lockedQuarantineId=Guid.NewGuid();
+    using(var lockQuarantine=new FileStream((string)lockedQuarantineRow.Tag,FileMode.Open,FileAccess.Read,FileShare.None)) {
+      Check(!quarantineMove(lockedQuarantineRow,quarantineVault,lockedQuarantineId,null) &&
+        !File.Exists(Path.Combine(quarantineVault,lockedQuarantineId.ToString("N")+".json")),
+        "S01 quarantine refuses locked candidate before writing recovery intent");
     }
     // S01 RED: scan and pre-recycle both call the same empty-tree predicate.
     // Untrusted/unvisited descendants must not be treated as verified empty.
