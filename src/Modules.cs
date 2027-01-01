@@ -404,6 +404,175 @@ namespace Kemas
             }
             catch { return false; } // Missing, unreadable, locked or ambiguous paths must not reach the shell.
         }
+        // Recovery intent is immutable and survives both successful moves and
+        // interrupted/failed attempts. Restoration/reconciliation must validate
+        // the recorded identities and digest before this feature is exposed.
+        [DataContract]
+        internal sealed class DuplicateQuarantineIntent
+        {
+            [DataMember] public int Version = 1;
+            [DataMember] public string Id, OriginalPath, Digest;
+            [DataMember] public long Length;
+            [DataMember] public ulong VolumeSerial, FileIdLow, FileIdHigh, ParentVolumeSerial, ParentIdLow, ParentIdHigh;
+        }
+        [DllImport("kernel32.dll", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file,
+            int infoClass, IntPtr info, uint size);
+
+        // FILE_RENAME_INFO, with ReplaceIfExists=false and a relative leaf name
+        // resolved through the held destination directory handle. Marshal the
+        // pointer-sized fields explicitly for both 32- and 64-bit Windows.
+        static bool RenameDuplicateHandle(Microsoft.Win32.SafeHandles.SafeFileHandle source,
+            Microsoft.Win32.SafeHandles.SafeFileHandle destination, string leaf)
+        {
+            if (string.IsNullOrEmpty(leaf) || leaf != Path.GetFileName(leaf) || leaf.IndexOf(':') >= 0) return false;
+            var name = Encoding.Unicode.GetBytes(leaf);
+            int rootOffset = IntPtr.Size, lengthOffset = rootOffset + IntPtr.Size, nameOffset = lengthOffset + 4;
+            int size = checked(nameOffset + name.Length + 2);
+            var info = Marshal.AllocHGlobal(size);
+            try
+            {
+                Marshal.Copy(new byte[size], 0, info, size);
+                Marshal.WriteIntPtr(info, rootOffset, destination.DangerousGetHandle());
+                Marshal.WriteInt32(info, lengthOffset, name.Length);
+                Marshal.Copy(name, 0, IntPtr.Add(info, nameOffset), name.Length);
+                return SetFileInformationByHandle(source, 3 /* FileRenameInfo */, info, (uint)size);
+            }
+            finally { Marshal.FreeHGlobal(info); GC.KeepAlive(destination); }
+        }
+        static bool QuarantineOrdinaryPath(string path)
+        {
+            return HasDriveAbsolutePath(path) && path.IndexOf(':', 2) < 0;
+        }
+        static bool QuarantineCompare(FileStream original, FileStream candidate, ModRow row)
+        {
+            if (original.Length != row.Num || candidate.Length != row.Num) return false;
+            using (var sha = SHA256.Create())
+            {
+                var a = new byte[64 * 1024]; var b = new byte[a.Length];
+                int count;
+                while ((count = original.Read(a, 0, a.Length)) > 0)
+                {
+                    int offset = 0;
+                    while (offset < count)
+                    {
+                        int read = candidate.Read(b, offset, count - offset);
+                        if (read == 0) return false;
+                        offset += read;
+                    }
+                    for (int i = 0; i < count; i++) if (a[i] != b[i]) return false;
+                    sha.TransformBlock(a, 0, count, a, 0);
+                }
+                sha.TransformFinalBlock(new byte[0], 0, 0);
+                return candidate.ReadByte() == -1 &&
+                    StringComparer.Ordinal.Equals(Convert.ToBase64String(sha.Hash), row.DuplicateDigest);
+            }
+        }
+        // Create-new only, flush before any mutation, then reopen with no
+        // reparse traversal and no write/delete sharing. A swapped or changed
+        // journal cannot authorize a move. Don't remove an ambiguous journal;
+        // reconciliation is a separate recovery operation.
+        static bool WithQuarantineIntent(string journalPath, DuplicateQuarantineIntent intent, Func<bool> move)
+        {
+            var bytes = Encoding.UTF8.GetBytes(Json.Write(intent));
+            if (bytes.Length == 0) return false;
+            DuplicateFileIdentity writtenId;
+            using (var journal = new FileStream(journalPath, FileMode.CreateNew, FileAccess.ReadWrite,
+                FileShare.Read, 4096, FileOptions.WriteThrough))
+            {
+                journal.Write(bytes, 0, bytes.Length);
+                journal.Flush(true);
+                if (!TryDuplicateIdentity(journal, out writtenId)) return false;
+            }
+            using (var handle = CreateFileW(journalPath, 0x80000080u, 1u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero))
+            {
+                CacheItem item; CacheHandleInfo info;
+                if (!ReadCacheHandle(handle, journalPath, out item, out info) || item.Directory ||
+                    info.Links != 1 || !SameDuplicateIdentity(item.Id, writtenId) || item.Bytes != bytes.Length) return false;
+                using (var journal = new FileStream(handle, FileAccess.Read, 4096, false))
+                {
+                    for (int i = 0; i < bytes.Length; i++) if (journal.ReadByte() != bytes[i]) return false;
+                    return journal.ReadByte() == -1 && move();
+                }
+            }
+        }
+        // Not wired to user actions yet. The explicit vault and record ID also
+        // support synthetic end-to-end Windows tests. Caller must supply the
+        // dedicated, prepared vault (same volume, plain directory).
+        internal static bool TryQuarantineDuplicate(ModRow row, string vault, Guid recordId, Action afterIntent = null)
+        {
+            if (row == null || !row.CanSelect || !row.Sel || row.Num <= 0 ||
+                string.IsNullOrEmpty(row.DuplicateDigest) || recordId == Guid.Empty) return false;
+            try
+            {
+                var selected = row.Tag as string;
+                var retained = row.DuplicateRetainedPath;
+                if (!QuarantineOrdinaryPath(selected) || !QuarantineOrdinaryPath(retained) ||
+                    !QuarantineOrdinaryPath(vault)) return false;
+                selected = Path.GetFullPath(selected); retained = Path.GetFullPath(retained);
+                vault = NormalizeEmptyPath(vault);
+                if (vault == null || Path.GetDirectoryName(vault) == null ||
+                    !QuarantineOrdinaryPath(selected) || !QuarantineOrdinaryPath(retained) ||
+                    !QuarantineOrdinaryPath(vault) ||
+                    StringComparer.OrdinalIgnoreCase.Equals(selected, retained) ||
+                    selected.StartsWith(vault + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    retained.StartsWith(vault + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
+                var selectedParent = Path.GetDirectoryName(selected);
+                var retainedParent = Path.GetDirectoryName(retained);
+                var id = recordId.ToString("N");
+                return WithPlainDirectory(selectedParent, null, parentId =>
+                    WithPlainDirectory(retainedParent, null, retainedParentId =>
+                    WithPlainDirectory(vault, null, vaultId =>
+                    {
+                        if (vaultId.VolumeSerial != row.DuplicateFileId.VolumeSerial ||
+                            parentId.VolumeSerial != row.DuplicateFileId.VolumeSerial) return false;
+                        // Deny writes and renames to the retained copy; deny all
+                        // external opens requesting read/write/delete to the
+                        // candidate while its own handle carries DELETE access.
+                        using (var originalHandle = CreateFileW(retained, 0x80000080u, 1u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero))
+                        using (var candidateHandle = CreateFileW(selected, 0x80010080u, 0u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero))
+                        using (var vaultHandle = CreateFileW(vault, 0xA0u, 3u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
+                        {
+                            CacheItem originalItem, candidateItem;
+                            CacheHandleInfo originalInfo, candidateInfo, vaultInfo;
+                            DuplicateFileIdentity currentVault;
+                            if (!ReadCacheHandle(originalHandle, retained, out originalItem, out originalInfo) || originalItem.Directory ||
+                                !ReadCacheHandle(candidateHandle, selected, out candidateItem, out candidateInfo) || candidateItem.Directory ||
+                                candidateInfo.Links != 1 || (candidateInfo.Attributes & (uint)FileAttributes.ReadOnly) != 0 ||
+                                SameDuplicateIdentity(originalItem.Id, candidateItem.Id) ||
+                                !SameDuplicateIdentity(originalItem.Id, row.DuplicateRetainedFileId) ||
+                                !SameDuplicateIdentity(candidateItem.Id, row.DuplicateFileId) ||
+                                vaultHandle.IsInvalid || !GetFileInformationByHandle(vaultHandle, out vaultInfo) ||
+                                (vaultInfo.Attributes & (uint)FileAttributes.Directory) == 0 ||
+                                (vaultInfo.Attributes & (uint)(FileAttributes.ReparsePoint | FileAttributes.System)) != 0 ||
+                                !GetFileInformationByHandleEx(vaultHandle, FileIdInfo, out currentVault,
+                                    (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) ||
+                                !SameDuplicateIdentity(currentVault, vaultId)) return false;
+                            using (var original = new FileStream(originalHandle, FileAccess.Read, 64 * 1024, false))
+                            using (var candidate = new FileStream(candidateHandle, FileAccess.Read, 64 * 1024, false))
+                            {
+                                if (!QuarantineCompare(original, candidate, row)) return false;
+                                var intent = new DuplicateQuarantineIntent
+                                {
+                                    Id = id, OriginalPath = selected, Digest = row.DuplicateDigest, Length = row.Num,
+                                    VolumeSerial = candidateItem.Id.VolumeSerial, FileIdLow = candidateItem.Id.FileIdLow,
+                                    FileIdHigh = candidateItem.Id.FileIdHigh, ParentVolumeSerial = parentId.VolumeSerial,
+                                    ParentIdLow = parentId.FileIdLow, ParentIdHigh = parentId.FileIdHigh
+                                };
+                                return WithQuarantineIntent(Path.Combine(vault, id + ".json"), intent, () =>
+                                {
+                                    // Optional fixture scheduling boundary; no
+                                    // production caller supplies this callback.
+                                    if (afterIntent != null) afterIntent();
+                                    return RenameDuplicateHandle(candidateHandle, vaultHandle, id + ".bin");
+                                });
+                            }
+                        }
+                    })));
+            }
+            catch { return false; } // No fallback deletion or copy-and-delete.
+        }
         // Scan seam: explicit input allows isolated fixtures without walking personal files.
         public static List<ModRow> FindDuplicateRows(IEnumerable<FileInfo> files, Func<bool> cancel, Func<string, string, string> translate)
         {
