@@ -842,6 +842,74 @@ class T {
     Check(protectUndoResult.Moved==0 && protectUndoResult.Skipped.Count==1 &&
       File.Exists(protectUndoPayload) && !File.Exists(protectUndoOriginal) && File.Exists(protectUndoJournal),
       "S01 organizer undo does not consume quarantine payload or recovery record");
+    // Existing explicit Shredder behavior is extracted unchanged in RED.
+    // Only disposable synthetic paths may be overwritten or deleted in tests.
+    var shredScope=Path.Combine(root,"shredder-fixtures"); Directory.CreateDirectory(shredScope);
+    var shredVault=Path.Combine(shredScope,".KEMAS-Recovery"); Directory.CreateDirectory(shredVault);
+    var shredNormal=Path.Combine(shredScope,"normal.bin"); File.WriteAllText(shredNormal,"ordinary");
+    FileOps.CacheItem shredNormalSnapshot;
+    Check(FileOps.TryReadDirectItem(shredNormal,out shredNormalSnapshot) &&
+      FileOps.ShredFile(shredNormal,shredNormalSnapshot) && !File.Exists(shredNormal),
+      "S01 confirmed ordinary synthetic shred control");
+    var shredStaged=Path.Combine(shredScope,"direct-staged.bin"); File.WriteAllText(shredStaged,"recover me");
+    FileOps.CacheItem shredDirectSnapshot;
+    Check(FileOps.TryReadDirectItem(shredStaged,out shredDirectSnapshot),"S01 synthetic shred recovery snapshot fixture prepared");
+    var shredDirect=Path.Combine(shredVault,"direct.bin"); File.Move(shredStaged,shredDirect);
+    shredDirectSnapshot.Path=shredDirect;
+    Check(!FileOps.ShredFile(shredDirect,shredDirectSnapshot) && File.Exists(shredDirect) &&
+      File.ReadAllText(shredDirect)=="recover me","S01 Shredder refuses direct reserved recovery payload before overwrite");
+    var shredHardTarget=Path.Combine(shredVault,"hard-target.bin"); File.WriteAllBytes(shredHardTarget,sameBytes);
+    var shredHardAlias=Path.Combine(shredScope,"hard-alias.bin");
+    using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+      "/d /c mklink /H \""+shredHardAlias+"\" \""+shredHardTarget+"\"") {UseShellExecute=false,CreateNoWindow=true})) {
+      proc.WaitForExit();
+      Check(proc.ExitCode==0 && File.Exists(shredHardAlias),"S01 synthetic recovery hardlink shred fixture created");
+    }
+    FileOps.CacheItem shredHardSnapshot;
+    Check(FileOps.TryReadDirectItem(shredHardAlias,out shredHardSnapshot),"S01 synthetic hardlink alias metadata fixture prepared");
+    Check(!FileOps.ShredFile(shredHardAlias,shredHardSnapshot) && File.Exists(shredHardAlias) &&
+      File.ReadAllBytes(shredHardTarget).SequenceEqual(sameBytes),"S01 Shredder cannot overwrite recovery bytes through hardlink alias");
+    var shredReplace=Path.Combine(shredScope,"replace.bin"); File.WriteAllText(shredReplace,"old bytes");
+    FileOps.CacheItem shredReplaceSnapshot;
+    Check(FileOps.TryReadDirectItem(shredReplace,out shredReplaceSnapshot),"S01 synthetic shred replacement snapshot prepared");
+    var shredOriginalTime=File.GetLastWriteTimeUtc(shredReplace);
+    File.Move(shredReplace,shredReplace+".parked"); File.WriteAllText(shredReplace,"new bytes");
+    File.SetLastWriteTimeUtc(shredReplace,shredOriginalTime);
+    Check(!FileOps.ShredFile(shredReplace,shredReplaceSnapshot) && File.Exists(shredReplace) &&
+      File.ReadAllText(shredReplace)=="new bytes" && File.ReadAllText(shredReplace+".parked")=="old bytes",
+      "S01 Shredder refuses same-size and same-time substituted file");
+    var shredReadonly=Path.Combine(shredScope,"readonly.bin"); File.WriteAllText(shredReadonly,"keep");
+    FileOps.CacheItem shredRoSnapshot;
+    Check(FileOps.TryReadDirectItem(shredReadonly,out shredRoSnapshot),"S01 synthetic read-only shred snapshot prepared");
+    File.SetAttributes(shredReadonly,FileAttributes.ReadOnly);
+    try {
+      Check(!FileOps.ShredFile(shredReadonly,shredRoSnapshot) && File.Exists(shredReadonly) &&
+        (File.GetAttributes(shredReadonly)&FileAttributes.ReadOnly)!=0 && File.ReadAllText(shredReadonly)=="keep",
+        "S01 Shredder refuses read-only file without resetting attributes");
+    } finally { if(File.Exists(shredReadonly)) File.SetAttributes(shredReadonly,FileAttributes.Normal); }
+    var shredLocked=Path.Combine(shredScope,"locked.bin"); File.WriteAllText(shredLocked,"keep");
+    FileOps.CacheItem shredLockedSnapshot;
+    Check(FileOps.TryReadDirectItem(shredLocked,out shredLockedSnapshot),"S01 synthetic locked shred snapshot prepared");
+    using(var guard=new FileStream(shredLocked,FileMode.Open,FileAccess.Read,FileShare.None))
+      Check(!FileOps.ShredFile(shredLocked,shredLockedSnapshot),"S01 Shredder refuses exclusively locked file");
+    Check(File.ReadAllText(shredLocked)=="keep","S01 locked shred candidate bytes preserved");
+    var shredRedirectTarget=Path.Combine(shredScope,"redirect-target"); Directory.CreateDirectory(shredRedirectTarget);
+    var shredRedirectFile=Path.Combine(shredRedirectTarget,"target.bin"); File.WriteAllText(shredRedirectFile,"keep");
+    FileOps.CacheItem shredRedirectSnapshot;
+    Check(FileOps.TryReadDirectItem(shredRedirectFile,out shredRedirectSnapshot),"S01 synthetic shred redirected snapshot prepared");
+    var shredRedirect=Path.Combine(shredScope,"redirect-alias");
+    try {
+      using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+        "/d /c mklink /J \""+shredRedirect+"\" \""+shredRedirectTarget+"\"") {UseShellExecute=false,CreateNoWindow=true})) {
+        proc.WaitForExit(); Check(proc.ExitCode==0 && Directory.Exists(shredRedirect) &&
+          (File.GetAttributes(shredRedirect)&FileAttributes.ReparsePoint)!=0,"S01 synthetic Shredder junction fixture created");
+      }
+      var shredAliasFile=Path.Combine(shredRedirect,"target.bin"); shredRedirectSnapshot.Path=shredAliasFile;
+      Check(!FileOps.ShredFile(shredAliasFile,shredRedirectSnapshot) && File.Exists(shredRedirectFile) &&
+        File.ReadAllText(shredRedirectFile)=="keep","S01 Shredder refuses redirected ancestor, preserving target bytes");
+    } finally {
+      if(Directory.Exists(shredRedirect) && (File.GetAttributes(shredRedirect)&FileAttributes.ReparsePoint)!=0) Directory.Delete(shredRedirect,false);
+    }
     // S01 RED: scan and pre-recycle both call the same empty-tree predicate.
     // Untrusted/unvisited descendants must not be treated as verified empty.
     var emptySafetyRoot=Path.Combine(root,"empty-safety");

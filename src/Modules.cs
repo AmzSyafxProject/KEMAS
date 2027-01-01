@@ -999,6 +999,25 @@ namespace Kemas
             catch { } // Keep incomplete result with no records.
             return result;
         }
+        // Testable seam for the existing confirmed Shredder operation.
+        // RED extraction only: behavior is unchanged until safety tests pass.
+        internal static bool ShredFile(string path, CacheItem expected)
+        {
+            try
+            {
+                File.SetAttributes(path, FileAttributes.Normal);
+                using (var rnd = RandomNumberGenerator.Create())
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None))
+                {
+                    var buf = new byte[1 << 16]; long left = fs.Length;
+                    while (left > 0) { rnd.GetBytes(buf); int n = (int)Math.Min(buf.Length, left); fs.Write(buf, 0, n); left -= n; }
+                    fs.Flush(true);
+                }
+                var next = Path.Combine(Path.GetDirectoryName(path), Guid.NewGuid().ToString("N"));
+                File.Move(path, next); File.Delete(next); return true;
+            }
+            catch { return false; }
+        }
         // Scan seam: explicit input allows isolated fixtures without walking personal files.
         public static List<ModRow> FindDuplicateRows(IEnumerable<FileInfo> files, Func<bool> cancel, Func<string, string, string> translate)
         {
@@ -2935,18 +2954,8 @@ namespace Kemas
                         int ok = 0;
                         Run(() =>
                         {
-                            var rnd = RandomNumberGenerator.Create(); var buf = new byte[1 << 16];
                             foreach (var f in files)
-                            {
-                                var p = (string)f.Tag;
-                                try
-                                {
-                                    File.SetAttributes(p, FileAttributes.Normal);
-                                    using (var fs = new FileStream(p, FileMode.Open, FileAccess.Write, FileShare.None)) { long left = fs.Length; while (left > 0) { rnd.GetBytes(buf); int n = (int)Math.Min(buf.Length, left); fs.Write(buf, 0, n); left -= n; } fs.Flush(true); }
-                                    var np = Path.Combine(Path.GetDirectoryName(p), Guid.NewGuid().ToString("N")); File.Move(p, np); File.Delete(np); ok++;
-                                }
-                                catch { }
-                            }
+                                if (FileOps.ShredFile((string)f.Tag, null)) ok++;
                         }, () =>
                         {
                             History.Add("clean", ModTitle("Shredder"), string.Format(Tx("{0} files shredded", "{0} fail dimusnahkan"), ok), string.Join("\n", files.Select(f => f.C0)));
