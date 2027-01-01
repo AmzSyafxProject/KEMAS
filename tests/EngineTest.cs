@@ -1,6 +1,7 @@
 using System; using System.IO; using System.Linq; using System.Collections.Generic; using Kemas; using System.Runtime.InteropServices;
 class T {
   static List<string> CleanTargetsDefaults(){ return Cleaner.CreateTargets().Where(x=>x.Default).Select(x=>x.Key).ToList(); }
+  static IEnumerable<TItem> IncompleteProvider<TItem>(TItem first) { yield return first; throw new IOException("fixture provider failed"); }
   static int fails=0;
   static void Check(bool ok, string what){ Console.WriteLine((ok?"PASS ":"FAIL ")+what); if(!ok) fails++; }
   static int Main(){
@@ -1272,6 +1273,36 @@ class T {
           File.ReadAllText(ageChanged)=="keep",
           "K-04 old log cleanup preserves refreshed log: "+ageCase);
       }
+    }
+    // K-04 provider enumeration exceptions must never authorize partial
+    // captures, target preparation, custom cleanup, or teardown.
+    foreach(var providerCase in new[]{"complete","direct","folder","mixed","custom-size"})
+    {
+      var providerRoot=Path.Combine(root,"cleaner-provider-"+providerCase);
+      var providerFolder=Path.Combine(providerRoot,"Cache");
+      Directory.CreateDirectory(providerFolder);
+      var providerFolderFile=Path.Combine(providerFolder,"folder.bin");
+      var providerDirect=Path.Combine(providerRoot,"direct.bin");
+      File.WriteAllText(providerFolderFile,"folder"); File.WriteAllText(providerDirect,"direct");
+      int providerBefore=0,providerCustom=0,providerAfter=0;
+      var providerTarget=new CleanTarget {Key="fixture",
+        Folders=()=>providerCase=="folder"?IncompleteProvider(providerFolder):new[]{providerFolder},
+        Files=()=>providerCase=="direct" || providerCase=="mixed"?
+          IncompleteProvider(new FileInfo(providerDirect)):new[]{new FileInfo(providerDirect)},
+        CustomSize=()=> { if(providerCase=="custom-size") throw new IOException("fixture custom size failure"); return 0; },
+        Before=()=>providerBefore++,Custom=()=>providerCustom++,After=()=>providerAfter++};
+      if(providerCase=="direct") providerTarget.Folders=null;
+      var providerResult=new Cleaner().Clean(providerTarget);
+      if(providerCase=="complete")
+        Check(providerResult.State==ItemState.Done && providerResult.Freed==12 && providerBefore==1 &&
+          providerCustom==1 && providerAfter==1 && !File.Exists(providerFolderFile) && !File.Exists(providerDirect),
+          "K-04 complete provider action control");
+      else
+        Check(providerResult.State==ItemState.Partial && providerResult.Freed==0 &&
+          providerResult.Notes.Contains("note_capture_failed") && providerBefore==0 && providerCustom==0 && providerAfter==0 &&
+          File.Exists(providerFolderFile) && File.ReadAllText(providerFolderFile)=="folder" &&
+          File.Exists(providerDirect) && File.ReadAllText(providerDirect)=="direct",
+          "K-04 incomplete provider prevents all target actions: "+providerCase);
     }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
