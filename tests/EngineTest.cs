@@ -747,6 +747,63 @@ class T {
     } finally {
       if(Directory.Exists(redirectedProfile) && (File.GetAttributes(redirectedProfile)&FileAttributes.ReparsePoint)!=0) Directory.Delete(redirectedProfile,false);
     }
+    // Production recovery entry points must never trust an arbitrary vault,
+    // adopt an unmarked path, or create storage when merely inspecting.
+    var userInspectMethod=typeof(FileOps).GetMethod("InspectUserQuarantine",
+      System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+    var userRestoreMethod=typeof(FileOps).GetMethod("TryRestoreUserQuarantine",
+      System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+    Func<string,Func<bool>,int,FileOps.QuarantineInspection> userInspect=(scope,cancel,budget)=>
+      userInspectMethod==null?null:(FileOps.QuarantineInspection)userInspectMethod.Invoke(null,new object[]{scope,cancel,budget});
+    Func<string,Guid,bool> userRestore=(scope,id)=>userRestoreMethod!=null &&
+      (bool)userRestoreMethod.Invoke(null,new object[]{scope,id});
+    var wrappedProfile=Path.Combine(root,"recovery-wrapped-profile"); Directory.CreateDirectory(wrappedProfile);
+    var wrappedVault=Path.Combine(wrappedProfile,".KEMAS-Recovery");
+    var absentInspection=userInspect(wrappedProfile,()=>false,100);
+    Check(absentInspection!=null && absentInspection.Complete && absentInspection.Records.Count==0 &&
+      !Directory.Exists(wrappedVault),"S01 user recovery inventory recognizes absent vault without creating it");
+    Check(useVault(wrappedProfile,true,v=>true),"S01 prepared synthetic validated user vault");
+    var markerInspection=userInspect(wrappedProfile,()=>false,100);
+    Check(markerInspection!=null && markerInspection.Complete && markerInspection.Records.Count==0 &&
+      markerInspection.UnrecognizedEntries==0,"S01 validated vault marker is not reported as unknown recovery entry");
+    var wrappedKeep=Path.Combine(wrappedProfile,"keep.bin"); File.WriteAllBytes(wrappedKeep,sameBytes);
+    var wrappedCopy=Path.Combine(wrappedProfile,"copy.bin"); File.WriteAllBytes(wrappedCopy,sameBytes);
+    File.SetLastWriteTimeUtc(wrappedKeep,DateTime.UtcNow.AddDays(-2));
+    var wrappedRows=FileOps.FindDuplicateRows(new[]{new FileInfo(wrappedKeep),new FileInfo(wrappedCopy)},()=>false,(en,ms)=>en);
+    var wrappedRow=wrappedRows.First(r=>r.CanSelect); wrappedRow.Sel=true; var wrappedId=Guid.NewGuid();
+    Check(useVault(wrappedProfile,false,v=>FileOps.TryQuarantineDuplicate(wrappedRow,v,wrappedId)) &&
+      File.Exists(wrappedKeep) && !File.Exists(wrappedCopy),"S01 prepared real quarantine in validated synthetic user vault");
+    var extraEntry=Path.Combine(wrappedVault,"unknown.txt"); File.WriteAllText(extraEntry,"keep");
+    var wrappedInspection=userInspect(wrappedProfile,()=>false,100);
+    Check(wrappedInspection!=null && wrappedInspection.Complete && wrappedInspection.UnrecognizedEntries==1 &&
+      wrappedInspection.Records.Count==1 && wrappedInspection.Records[0].Id==wrappedId &&
+      wrappedInspection.Records[0].State==FileOps.QuarantineState.Recoverable &&
+      wrappedInspection.Records[0].OriginalPath==wrappedCopy && File.ReadAllText(extraEntry)=="keep",
+      "S01 validated user recovery inventory finds recoverable payload and preserves unrecognized entry");
+    var wrappedCancelled=userInspect(wrappedProfile,()=>true,100);
+    var wrappedLimited=userInspect(wrappedProfile,()=>false,1);
+    Check(wrappedCancelled!=null && !wrappedCancelled.Complete && wrappedCancelled.Records.Count==0 &&
+      wrappedLimited!=null && !wrappedLimited.Complete && wrappedLimited.Records.Count==0,
+      "S01 user inventory cancellation and budget failures give no actionable records");
+    File.WriteAllText(wrappedCopy,"occupied");
+    Check(!userRestore(wrappedProfile,wrappedId) && File.ReadAllText(wrappedCopy)=="occupied" &&
+      File.Exists(Path.Combine(wrappedVault,wrappedId.ToString("N")+".bin")),
+      "S01 user restore refuses occupied original path and keeps recovery payload");
+    File.Delete(wrappedCopy);
+    var wrappedMarker=Path.Combine(wrappedVault,".kemas-vault-v1");
+    var wrappedMarkerBytes=File.ReadAllBytes(wrappedMarker);
+    File.WriteAllText(wrappedMarker,"corrupt");
+    var invalidInspection=userInspect(wrappedProfile,()=>false,100);
+    Check(invalidInspection!=null && !invalidInspection.Complete && invalidInspection.Records.Count==0 &&
+      !userRestore(wrappedProfile,wrappedId) && !File.Exists(wrappedCopy) &&
+      File.Exists(Path.Combine(wrappedVault,wrappedId.ToString("N")+".bin")) &&
+      File.ReadAllText(wrappedMarker)=="corrupt","S01 user inventory and restore refuse damaged vault marker without writing");
+    File.WriteAllBytes(wrappedMarker,wrappedMarkerBytes);
+    Check(userRestore(wrappedProfile,wrappedId) && File.Exists(wrappedCopy) &&
+      File.ReadAllBytes(wrappedCopy).SequenceEqual(sameBytes) && File.ReadAllBytes(wrappedKeep).SequenceEqual(sameBytes) &&
+      !File.Exists(Path.Combine(wrappedVault,wrappedId.ToString("N")+".bin")) &&
+      File.Exists(Path.Combine(wrappedVault,wrappedId.ToString("N")+".json")),
+      "S01 user restore returns verified payload to original path and keeps journal");
     // Recovery folder name is reserved even if the durable marker is missing
     // or damaged. Ordinary cleanup must never adopt it or inspect its payloads.
     var protectProfile=Path.Combine(root,"recovery-protection-profile");
