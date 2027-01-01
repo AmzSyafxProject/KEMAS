@@ -387,21 +387,23 @@ namespace Kemas
             return 0;
         }
 
-        static IEnumerable<FileInfo> SafeFiles(string dir, string pattern)
+        internal static IEnumerable<FileInfo> SafeFiles(string dir, string pattern)
         {
             try { if (Directory.Exists(dir)) return new DirectoryInfo(dir).GetFiles(pattern); } catch { }
             return new FileInfo[0];
         }
 
-        static IEnumerable<FileInfo> OldLogs()
+        static IEnumerable<FileInfo> OldLogs() { return OldLogsAt(Win); }
+
+        internal static IEnumerable<FileInfo> OldLogsAt(string windows)
         {
             // Windows setup / CBS logs older than 7 days
             var list = new List<FileInfo>();
             var cutoff = DateTime.Now.AddDays(-7);
-            foreach (var d in new[] { Path.Combine(Win, @"Logs\CBS"), Path.Combine(Win, @"Logs\DISM"), Path.Combine(Win, @"Panther"), Path.Combine(Win, @"Logs\MoSetup"), Path.Combine(Win, @"Logs\NetSetup") })
+            foreach (var d in new[] { Path.Combine(windows, @"Logs\CBS"), Path.Combine(windows, @"Logs\DISM"), Path.Combine(windows, @"Panther"), Path.Combine(windows, @"Logs\MoSetup"), Path.Combine(windows, @"Logs\NetSetup") })
                 foreach (var f in SafeFiles(d, "*.log")) if (f.LastWriteTime < cutoff) list.Add(f);
-            foreach (var f in SafeFiles(Path.Combine(Win, @"Logs\CBS"), "CbsPersist_*.cab")) if (f.LastWriteTime < cutoff) list.Add(f);     // compressed old CBS logs, often hundreds of MB
-            foreach (var f in SafeFiles(Path.Combine(Win, @"Logs\WindowsUpdate"), "*.etl")) if (f.LastWriteTime < cutoff) list.Add(f);
+            foreach (var f in SafeFiles(Path.Combine(windows, @"Logs\CBS"), "CbsPersist_*.cab")) if (f.LastWriteTime < cutoff) list.Add(f);     // compressed old CBS logs, often hundreds of MB
+            foreach (var f in SafeFiles(Path.Combine(windows, @"Logs\WindowsUpdate"), "*.etl")) if (f.LastWriteTime < cutoff) list.Add(f);
             return list;
         }
 

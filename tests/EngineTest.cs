@@ -1191,6 +1191,56 @@ class T {
     Check(dumpBudgetResult.State==ItemState.Partial && dumpBudgetResult.Freed==0 &&
       File.Exists(dumpBudgetA) && File.Exists(dumpBudgetB) && File.Exists(dumpBudgetC),
       "K-04 incomplete memory dumps discovery prevents all direct actions");
+    // K-04 SafeFiles (thumbnail/old-log providers) must reject redirected
+    // directories and guarded file leaves before offering candidates.
+    var safeWin=Path.Combine(root,"cleaner-safe-files");
+    var safeCbs=Path.Combine(safeWin,"Logs","CBS");
+    var safeExplorer=Path.Combine(safeWin,"Explorer");
+    var safeOutside=Path.Combine(root,"cleaner-safe-outside");
+    Directory.CreateDirectory(safeCbs); Directory.CreateDirectory(safeExplorer); Directory.CreateDirectory(safeOutside);
+    var safeOld=Path.Combine(safeCbs,"old.log");
+    var safeFresh=Path.Combine(safeCbs,"fresh.log");
+    var safeCab=Path.Combine(safeCbs,"CbsPersist_old.cab");
+    var safeThumb=Path.Combine(safeExplorer,"thumbcache_32.db");
+    var safeSystem=Path.Combine(safeExplorer,"thumbcache_64.db");
+    var safeIgnored=Path.Combine(safeExplorer,"other.db");
+    foreach(var safePath in new[]{safeOld,safeFresh,safeCab,safeThumb,safeSystem,safeIgnored})
+      File.WriteAllText(safePath,"fixture");
+    File.SetLastWriteTime(safeOld,DateTime.Now.AddDays(-9));
+    File.SetLastWriteTime(safeCab,DateTime.Now.AddDays(-9));
+    File.SetAttributes(safeSystem,File.GetAttributes(safeSystem)|FileAttributes.System);
+    var safeOutsideLog=Path.Combine(safeOutside,"outside.log");
+    File.WriteAllText(safeOutsideLog,"outside");
+    File.SetLastWriteTime(safeOutsideLog,DateTime.Now.AddDays(-9));
+    var safeAlias=Path.Combine(safeWin,"Logs","DISM");
+    var safeAncestor=Path.Combine(root,"cleaner-safe-ancestor");
+    var safeLinks=new List<string>();
+    try {
+      foreach(var safePair in new[]{Tuple.Create(safeAlias,safeOutside),Tuple.Create(safeAncestor,safeWin)}) {
+        using(var safeProc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+          "/d /c mklink /J \""+safePair.Item1+"\" \""+safePair.Item2+"\"") {UseShellExecute=false,CreateNoWindow=true})){
+          safeProc.WaitForExit();
+          bool safeMade=safeProc.ExitCode==0 && Directory.Exists(safePair.Item1) &&
+            (File.GetAttributes(safePair.Item1)&FileAttributes.ReparsePoint)!=0;
+          Check(safeMade,"K-04 SafeFiles junction fixture "+Path.GetFileName(safePair.Item1));
+          if(safeMade) safeLinks.Add(safePair.Item1);
+        }
+      }
+      var safeThumbs=Cleaner.SafeFiles(safeExplorer,"thumbcache_*.db").Select(f=>f.FullName).ToList();
+      Check(safeThumbs.Contains(safeThumb) && !safeThumbs.Contains(safeIgnored),"K-04 SafeFiles thumbnail pattern control");
+      Check(!safeThumbs.Contains(safeSystem),"K-04 SafeFiles rejects guarded system file leaf");
+      Check(!Cleaner.SafeFiles(safeAlias,"*.log").Any(),"K-04 SafeFiles refuses redirected directory");
+      Check(!Cleaner.SafeFiles(Path.Combine(safeAncestor,"Logs","CBS"),"*.log").Any(),
+        "K-04 SafeFiles refuses redirected directory ancestor");
+      var safeLogs=Cleaner.OldLogsAt(safeWin).Select(f=>f.FullName).ToList();
+      Check(safeLogs.Contains(safeOld) && safeLogs.Contains(safeCab) && !safeLogs.Contains(safeFresh),
+        "K-04 OldLogs retains ordinary age and pattern controls");
+      Check(!safeLogs.Any(x=>x.StartsWith(safeAlias+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)),
+        "K-04 OldLogs provider refuses redirected log directory");
+    } finally {
+      foreach(var safeLink in safeLinks) Directory.Delete(safeLink,false);
+      File.SetAttributes(safeSystem,File.GetAttributes(safeSystem)&~FileAttributes.System);
+    }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
