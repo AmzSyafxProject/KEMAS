@@ -122,6 +122,85 @@ jobs:
                     if (prepareCalls!=2 || doneCalls!=1 || failureCalls!=1 || AutoClean.Run(()=>17)!=17)
                       throw new InvalidOperationException("S02 failed foreground operation called success or leaked lease.");
                     Console.WriteLine("PASS S02 foreground exception skips success callback and releases lease.");
+                    // S02 organizer/undo: exercise actual confirmed paths only on a dedicated synthetic file.
+                    var orgRoot=Path.Combine(Path.GetTempPath(),"kemas-org-ui-"+Guid.NewGuid().ToString("N"));
+                    var orgSource=Path.Combine(orgRoot,"fixture.txt");
+                    var orgDir=Path.Combine(orgRoot,"sorted");
+                    var orgDest=Path.Combine(orgDir,"fixture.txt");
+                    Directory.CreateDirectory(orgRoot);
+                    File.WriteAllText(orgSource,"S02 synthetic organizer payload");
+                    var orgPlanField=typeof(MainWin).GetField("plan",flags);
+                    var previousPlan=orgPlanField.GetValue(main);
+                    var orgFixturePlan=new System.Collections.Generic.List<PlanItem> {
+                      new PlanItem {File="fixture.txt",Folder="sorted",Destination=orgDest,Source=orgSource,DestDir=orgDir,Size="31 B",Bytes=31}
+                    };
+                    var orgStart=typeof(MainWin).GetMethod("StartOrganize",flags);
+                    var orgUndo=typeof(MainWin).GetMethod("RequestUndo",flags);
+                    var orgIssues=new System.Collections.Generic.List<string>();
+                    string orgJournal=null;
+                    byte[] orgOriginalHistory=File.Exists(History.FilePath)?File.ReadAllBytes(History.FilePath):null;
+                    byte[] orgHistoryBefore=orgOriginalHistory;
+                    Func<bool> orgHistoryUnchanged=()=> File.Exists(History.FilePath)==(orgHistoryBefore!=null) &&
+                      (orgHistoryBefore==null || File.ReadAllBytes(History.FilePath).SequenceEqual(orgHistoryBefore));
+                    try {
+                      orgPlanField.SetValue(main,orgFixturePlan);
+                      using(var heldOrg=MaintenanceGate.TryAcquire()) {
+                        if(heldOrg==null) throw new InvalidOperationException("Organizer fixture lease unavailable.");
+                        orgStart.Invoke(main,null);
+                        bool entered=(bool)busyField.GetValue(main) || overlay.Visibility!=previousOverlay;
+                        drain();
+                        if(entered || !File.Exists(orgSource) || File.Exists(orgDest) ||
+                            !object.ReferenceEquals(orgPlanField.GetValue(main),orgFixturePlan) || !orgHistoryUnchanged())
+                          orgIssues.Add("S02 actual organizer accepted conflicting maintenance or changed state.");
+                        else Console.WriteLine("PASS S02 actual organizer refuses held lease without file, plan, overlay or history mutation.");
+                      }
+                      // Complete the same synthetic operation once the gate is available.
+                      if(File.Exists(orgSource)) { orgStart.Invoke(main,null); drain(); }
+                      if(File.Exists(orgSource) || !File.Exists(orgDest) ||
+                          File.ReadAllText(orgDest)!="S02 synthetic organizer payload" || AutoClean.Run(()=>17)!=17)
+                        throw new InvalidOperationException("S02 organizer fixture did not complete exact move and release.");
+                      orgJournal=Organizer.LastUndoFile();
+                      if(orgJournal==null || !File.ReadAllLines(orgJournal).SequenceEqual(new[]{orgSource+"\t"+orgDest}))
+                        throw new InvalidOperationException("S02 refusing to touch non-fixture undo journal.");
+                      Console.WriteLine("PASS S02 actual organizer moves synthetic file and releases lease when available.");
+                      overlay.Visibility=previousOverlay;
+                      orgHistoryBefore=File.ReadAllBytes(History.FilePath);
+                      var journalBytes=File.ReadAllBytes(orgJournal);
+                      using(var heldUndo=MaintenanceGate.TryAcquire()) {
+                        if(heldUndo==null) throw new InvalidOperationException("Undo fixture lease unavailable.");
+                        if(Organizer.LastUndoFile()!=orgJournal) throw new InvalidOperationException("Undo fixture no longer latest.");
+                        orgUndo.Invoke(main,null);
+                        if(((Grid)w.FindName("DialogLayer")).Visibility!=Visibility.Visible)
+                          throw new InvalidOperationException("S02 undo confirmation missing.");
+                        ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        bool entered=(bool)busyField.GetValue(main) || overlay.Visibility!=previousOverlay;
+                        drain();
+                        if(entered || File.Exists(orgSource) || !File.Exists(orgDest) ||
+                            !File.Exists(orgJournal) || !File.ReadAllBytes(orgJournal).SequenceEqual(journalBytes) || !orgHistoryUnchanged())
+                          orgIssues.Add("S02 actual undo accepted conflicting maintenance or changed state.");
+                        else Console.WriteLine("PASS S02 actual confirmed undo refuses held lease without file, journal, overlay or history mutation.");
+                      }
+                      if(File.Exists(orgDest)) {
+                        if(Organizer.LastUndoFile()!=orgJournal) throw new InvalidOperationException("Undo fixture no longer latest.");
+                        orgUndo.Invoke(main,null);
+                        ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        drain();
+                      }
+                      if(!File.Exists(orgSource) || File.Exists(orgDest) || File.Exists(orgJournal) ||
+                          File.ReadAllText(orgSource)!="S02 synthetic organizer payload" || AutoClean.Run(()=>17)!=17)
+                        throw new InvalidOperationException("S02 undo fixture did not restore exact file and release.");
+                      Console.WriteLine("PASS S02 actual confirmed undo restores synthetic file and releases lease when available.");
+                      if(orgIssues.Count>0) throw new InvalidOperationException(string.Join(" | ",orgIssues));
+                    } finally {
+                      orgPlanField.SetValue(main,previousPlan);
+                      overlay.Visibility=previousOverlay;
+                      if(orgJournal!=null && File.Exists(orgJournal) &&
+                          File.ReadAllLines(orgJournal).SequenceEqual(new[]{orgSource+"\t"+orgDest})) File.Delete(orgJournal);
+                      if(Directory.Exists(orgRoot)) Directory.Delete(orgRoot,true);
+                      if(orgOriginalHistory==null) { if(File.Exists(History.FilePath)) File.Delete(History.FilePath); }
+                      else File.WriteAllBytes(History.FilePath,orgOriginalHistory);
+                      typeof(MainWin).GetMethod("RefreshHistory",flags).Invoke(main,null);
+                    }
                     // Exercise the actual shared checkbox template without starting a personal-file scan.
                     var grid = (DataGrid)typeof(MainWin).GetMethod("Table", flags).Invoke(main, new object[] { true, new[] { "Fixture" } });
                     var template = ((DataGridTemplateColumn)grid.Columns[0]).CellTemplate;
