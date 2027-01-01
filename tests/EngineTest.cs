@@ -986,6 +986,47 @@ class T {
         if (junctionCreated && Directory.Exists(folderParent)) Directory.Delete(folderParent,false);
       }
     }
+    // K-04 within-root actions: the root ID alone does not authorize changed children.
+    foreach (var childCase in new[]{"replace","missing","late-file","late-dir","replace-dir","same-time"})
+    {
+      var childScope=Path.Combine(root,"folder-child-"+childCase);
+      var childRoot=Path.Combine(childScope,"Cache");
+      var childSub=Path.Combine(childRoot,"nested");
+      var childOriginal=Path.Combine(childSub,"target.bin");
+      var childMoved=Path.Combine(childScope,"original");
+      var childLate=Path.Combine(childRoot,"late");
+      Directory.CreateDirectory(childSub);
+      File.WriteAllText(childOriginal,"before");
+      File.SetLastWriteTimeUtc(childOriginal,new DateTime(2024,1,2,3,4,5,DateTimeKind.Utc));
+      var childWrite=File.GetLastWriteTimeUtc(childOriginal);
+      var childAction=new CleanTarget { Key="fixture", Folders=()=>new[]{childRoot},
+        Before=()=> {
+          if (childCase=="replace") { File.Move(childOriginal,childMoved); File.WriteAllText(childOriginal,"newest"); }
+          if (childCase=="missing") File.Move(childOriginal,childMoved);
+          if (childCase=="late-file") File.WriteAllText(Path.Combine(childRoot,"late.bin"),"newest");
+          if (childCase=="late-dir") { Directory.CreateDirectory(childLate); File.WriteAllText(Path.Combine(childLate,"late.bin"),"newest"); }
+          if (childCase=="replace-dir") { Directory.Move(childSub,childMoved); Directory.CreateDirectory(childSub); File.WriteAllText(childOriginal,"newest"); }
+          if (childCase=="same-time") { File.WriteAllText(childOriginal,"newest"); File.SetLastWriteTimeUtc(childOriginal,childWrite); }
+        }
+      };
+      var childResult=new Cleaner().Clean(childAction);
+      if (childCase=="late-file" || childCase=="late-dir")
+      {
+        var marker=childCase=="late-file"?Path.Combine(childRoot,"late.bin"):Path.Combine(childLate,"late.bin");
+        Check(!File.Exists(childOriginal) && !Directory.Exists(childSub) && File.Exists(marker) &&
+          File.ReadAllText(marker)=="newest" && childResult.Freed==6,
+          "K-04 folder child snapshot preserves late entry: "+childCase);
+      }
+      else
+      {
+        string original=childCase=="replace-dir"?Path.Combine(childMoved,"target.bin"):childMoved;
+        Check(childResult.State==ItemState.Partial && childResult.Freed==0 &&
+          (childCase=="missing" || (File.Exists(childOriginal)&&File.ReadAllText(childOriginal)=="newest")) &&
+          (childCase=="same-time" || (File.Exists(original)&&File.ReadAllText(original)=="before")) &&
+          Directory.Exists(childRoot),
+          "K-04 folder child snapshot refuses changed entry: "+childCase);
+      }
+    }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
