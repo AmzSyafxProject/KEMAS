@@ -765,6 +765,7 @@ class T {
       !FileOps.RecycleWithShell(new[]{protectProfile},paths=>{protectRecycleCalls++;return true;}) &&
       protectRecycleCalls==0,
       "S01 ordinary recycle rejects recovery path and containing profile before shell boundary");
+    protectRecycleCalls=0; // independent ordinary sibling control, not a carry-over count
     Check(FileOps.RecycleWithShell(new[]{protectNormal},paths=>{protectRecycleCalls++;return true;}) &&
       protectRecycleCalls==1,"S01 ordinary sibling recycle boundary remains available");
     var protectAlias=Path.Combine(root,"recovery-alias");
