@@ -580,6 +580,100 @@ namespace Kemas
             }
             catch { return false; } // No fallback deletion or copy-and-delete.
         }
+        // Read one bounded immutable recovery record while the caller pins
+        // its vault directory. The journal remains locked through restoration.
+        static bool WithStoredQuarantineIntent(string vault, Guid recordId, Func<DuplicateQuarantineIntent, bool> work)
+        {
+            var id = recordId.ToString("N");
+            var journalPath = Path.Combine(vault, id + ".json");
+            using (var handle = CreateFileW(journalPath, 0x80000080u, 1u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero))
+            {
+                CacheItem item; CacheHandleInfo info;
+                if (!ReadCacheHandle(handle, journalPath, out item, out info) || item.Directory ||
+                    info.Links != 1 || item.Bytes <= 0 || item.Bytes > 64 * 1024) return false;
+                using (var journal = new FileStream(handle, FileAccess.Read, 4096, false))
+                {
+                    var bytes = new byte[(int)item.Bytes];
+                    int offset = 0;
+                    while (offset < bytes.Length)
+                    {
+                        int read = journal.Read(bytes, offset, bytes.Length - offset);
+                        if (read == 0) return false;
+                        offset += read;
+                    }
+                    if (journal.ReadByte() != -1) return false;
+                    var intent = Json.Read<DuplicateQuarantineIntent>(new UTF8Encoding(false, true).GetString(bytes));
+                    if (intent == null || intent.Version != 1 || !StringComparer.Ordinal.Equals(id, intent.Id) ||
+                        !QuarantineOrdinaryPath(intent.OriginalPath) || intent.Length <= 0 ||
+                        string.IsNullOrEmpty(intent.Digest) || Convert.FromBase64String(intent.Digest).Length != 32 ||
+                        (intent.FileIdLow == 0 && intent.FileIdHigh == 0) ||
+                        (intent.ParentIdLow == 0 && intent.ParentIdHigh == 0) ||
+                        intent.ParentVolumeSerial != intent.VolumeSerial) return false;
+                    return work(intent);
+                }
+            }
+        }
+        static DuplicateFileIdentity QuarantinePayloadIdentity(DuplicateQuarantineIntent intent)
+        {
+            return new DuplicateFileIdentity { VolumeSerial = intent.VolumeSerial, FileIdLow = intent.FileIdLow, FileIdHigh = intent.FileIdHigh };
+        }
+        static DuplicateFileIdentity QuarantineParentIdentity(DuplicateQuarantineIntent intent)
+        {
+            return new DuplicateFileIdentity { VolumeSerial = intent.ParentVolumeSerial, FileIdLow = intent.ParentIdLow, FileIdHigh = intent.ParentIdHigh };
+        }
+        // Journal-only restore: no trusted in-memory scan row is required.
+        // No parent creation, overwrite, fallback deletion or journal consumption.
+        // This remains unexposed until vault reconciliation and UI are verified.
+        internal static bool TryRestoreQuarantinedDuplicate(string vault, Guid recordId, string originalScope, Action beforeRename = null)
+        {
+            if (recordId == Guid.Empty || !QuarantineOrdinaryPath(vault) || !QuarantineOrdinaryPath(originalScope)) return false;
+            try
+            {
+                vault = NormalizeEmptyPath(vault);
+                originalScope = NormalizeEmptyPath(originalScope);
+                if (vault == null || originalScope == null || !QuarantineOrdinaryPath(vault) ||
+                    !QuarantineOrdinaryPath(originalScope)) return false;
+                return WithPlainDirectory(originalScope, null, scopeId =>
+                    WithPlainDirectory(vault, null, vaultId =>
+                    WithStoredQuarantineIntent(vault, recordId, intent =>
+                    {
+                        var originalPath = Path.GetFullPath(intent.OriginalPath);
+                        if (!QuarantineOrdinaryPath(originalPath) ||
+                            !StringComparer.OrdinalIgnoreCase.Equals(originalPath, intent.OriginalPath) ||
+                            !originalPath.StartsWith(originalScope + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                            originalPath.StartsWith(vault + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                            vaultId.VolumeSerial != intent.VolumeSerial) return false;
+                        var parent = Path.GetDirectoryName(originalPath);
+                        var payload = Path.Combine(vault, recordId.ToString("N") + ".bin");
+                        return WithPlainDirectory(parent, QuarantineParentIdentity(intent), parentId =>
+                        {
+                            using (var source = CreateFileW(payload, 0x80010080u, 0u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero))
+                            using (var destination = CreateFileW(parent, 0xA0u, 3u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
+                            {
+                                CacheItem item; CacheHandleInfo itemInfo, parentInfo;
+                                DuplicateFileIdentity currentParent;
+                                if (!ReadCacheHandle(source, payload, out item, out itemInfo) || item.Directory ||
+                                    itemInfo.Links != 1 || (itemInfo.Attributes & (uint)FileAttributes.ReadOnly) != 0 ||
+                                    item.Bytes != intent.Length || !SameDuplicateIdentity(item.Id, QuarantinePayloadIdentity(intent)) ||
+                                    destination.IsInvalid || !GetFileInformationByHandle(destination, out parentInfo) ||
+                                    (parentInfo.Attributes & (uint)FileAttributes.Directory) == 0 ||
+                                    (parentInfo.Attributes & (uint)(FileAttributes.ReparsePoint | FileAttributes.System)) != 0 ||
+                                    !GetFileInformationByHandleEx(destination, FileIdInfo, out currentParent,
+                                        (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) ||
+                                    !SameDuplicateIdentity(currentParent, parentId)) return false;
+                                using (var stream = new FileStream(source, FileAccess.Read, 64 * 1024, false))
+                                using (var sha = SHA256.Create())
+                                {
+                                    if (!StringComparer.Ordinal.Equals(Convert.ToBase64String(sha.ComputeHash(stream)), intent.Digest)) return false;
+                                    if (beforeRename != null) beforeRename(); // synthetic scheduling boundary
+                                    return RenameDuplicateHandle(source, destination, originalPath);
+                                }
+                            }
+                        });
+                    })));
+            }
+            catch { return false; }
+        }
         // Scan seam: explicit input allows isolated fixtures without walking personal files.
         public static List<ModRow> FindDuplicateRows(IEnumerable<FileInfo> files, Func<bool> cancel, Func<string, string, string> translate)
         {
