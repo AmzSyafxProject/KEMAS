@@ -389,8 +389,20 @@ namespace Kemas
 
         internal static IEnumerable<FileInfo> SafeFiles(string dir, string pattern)
         {
-            try { if (Directory.Exists(dir)) return new DirectoryInfo(dir).GetFiles(pattern); } catch { }
-            return new FileInfo[0];
+            var list = new List<FileInfo>();
+            // Pin the plain directory chain before enumeration, then inspect
+            // each matching leaf through the existing no-follow metadata gate.
+            // Keep the enumerated FileInfo (and original pattern/age semantics).
+            bool complete = FileOps.WithPlainDirectory(dir, null, id =>
+            {
+                foreach (var file in new DirectoryInfo(dir).EnumerateFiles(pattern))
+                {
+                    FileOps.CacheItem item;
+                    if (FileOps.TryReadDirectItem(file.FullName, out item)) list.Add(file);
+                }
+                return true;
+            });
+            return complete ? (IEnumerable<FileInfo>)list : new FileInfo[0];
         }
 
         static IEnumerable<FileInfo> OldLogs() { return OldLogsAt(Win); }
