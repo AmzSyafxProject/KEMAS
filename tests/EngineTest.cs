@@ -597,6 +597,15 @@ class T {
     Check(FileOps.RecycleEmptyFolderNative(emptyNativeRoot,emptyNativeRow,
       message=>Console.WriteLine("INFO native empty control "+message)) && !Directory.Exists(emptyNativeDir) && Directory.Exists(emptyNativeRoot),
       "S01 unchanged scanned empty tree recycles only selected directory using native guard");
+    // Approved S01 scan-only scope: the production action must fail closed,
+    // even for a completely empty, selected synthetic tree.
+    var emptyReadOnlyRoot=Path.Combine(root,"empty-readonly-control");
+    var emptyReadOnlyDir=Path.Combine(emptyReadOnlyRoot,"selected");
+    Directory.CreateDirectory(emptyReadOnlyDir);
+    var emptyReadOnlyRow=FileOps.FindEmptyFolderRows(emptyReadOnlyRoot,()=>false).Single(x=>(string)x.Tag==emptyReadOnlyDir);
+    emptyReadOnlyRow.Sel=true;
+    Check(!FileOps.RecycleEmptyFolderNative(emptyReadOnlyRoot,emptyReadOnlyRow) && Directory.Exists(emptyReadOnlyDir),
+      "S01 owner-approved scan-only empty folders refuses production recycle, retaining selected directory");
     // S01 RED: shared cache paths. All file writes and deletes in these
     // fixtures are confined to the synthetic temp tree; never use real caches.
     var cacheSafetyScope=Path.Combine(root,"cache-safety-scope");
