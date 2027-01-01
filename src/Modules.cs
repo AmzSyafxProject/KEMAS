@@ -452,6 +452,79 @@ namespace Kemas
         {
             return HasDriveAbsolutePath(path) && path.IndexOf(':', 2) < 0;
         }
+        internal const string RecoveryVaultName = ".KEMAS-Recovery";
+        const string RecoveryVaultMarker = ".kemas-vault-v1";
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        static extern bool CreateDirectoryW(string path, IntPtr securityAttributes);
+
+        static byte[] RecoveryMarkerBytes(DuplicateFileIdentity scope, DuplicateFileIdentity vault)
+        {
+            // The marker identifies these exact directories, not just a folder
+            // name. Copying a marker cannot authorize a different folder.
+            return Encoding.ASCII.GetBytes("KEMAS-RECOVERY-V1|" +
+                scope.VolumeSerial.ToString("X16") + "|" + scope.FileIdLow.ToString("X16") + "|" +
+                scope.FileIdHigh.ToString("X16") + "|" + vault.VolumeSerial.ToString("X16") + "|" +
+                vault.FileIdLow.ToString("X16") + "|" + vault.FileIdHigh.ToString("X16"));
+        }
+        // Call only with an explicit trusted user profile (fixture root in
+        // tests). Read-only callers cannot create the vault. A pre-existing
+        // unmarked folder is never adopted, even if empty.
+        internal static bool WithUserRecoveryVault(string profileRoot, bool create, Func<string, bool> work)
+        {
+            if (!QuarantineOrdinaryPath(profileRoot) || work == null) return false;
+            try
+            {
+                var profile = NormalizeEmptyPath(profileRoot);
+                if (profile == null || !QuarantineOrdinaryPath(profile) || Path.GetDirectoryName(profile) == null) return false;
+                var vault = Path.Combine(profile, RecoveryVaultName);
+                return WithPlainDirectory(profile, null, profileId =>
+                {
+                    if ((File.GetAttributes(profile) & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0) return false;
+                    bool created = false;
+                    if (create)
+                    {
+                        created = CreateDirectoryW(vault, IntPtr.Zero);
+                        if (!created && Marshal.GetLastWin32Error() != 183) return false;
+                    }
+                    return WithPlainDirectory(vault, null, vaultId =>
+                    {
+                        if (profileId.VolumeSerial != vaultId.VolumeSerial ||
+                            (File.GetAttributes(vault) & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0) return false;
+                        var marker = Path.Combine(vault, RecoveryVaultMarker);
+                        var expected = RecoveryMarkerBytes(profileId, vaultId);
+                        DuplicateFileIdentity? written = null;
+                        if (created)
+                        {
+                            // Refuse unexpected existing entries. The marker
+                            // is create-new and flushed, never overwritten.
+                            if (Directory.EnumerateFileSystemEntries(vault).Any()) return false;
+                            using (var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.ReadWrite,
+                                FileShare.Read, 4096, FileOptions.WriteThrough))
+                            {
+                                stream.Write(expected, 0, expected.Length);
+                                stream.Flush(true);
+                                DuplicateFileIdentity id;
+                                if (!TryDuplicateIdentity(stream, out id)) return false;
+                                written = id;
+                            }
+                        }
+                        using (var handle = CreateFileW(marker, 0x80000080u, 1u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero))
+                        {
+                            CacheItem item; CacheHandleInfo info;
+                            if (!ReadCacheHandle(handle, marker, out item, out info) || item.Directory || info.Links != 1 ||
+                                item.Bytes != expected.Length || (written.HasValue && !SameDuplicateIdentity(written.Value, item.Id))) return false;
+                            using (var stream = new FileStream(handle, FileAccess.Read, 4096, false))
+                            {
+                                for (int i = 0; i < expected.Length; i++) if (stream.ReadByte() != expected[i]) return false;
+                                return stream.ReadByte() == -1 && work(vault);
+                            }
+                        }
+                    });
+                });
+            }
+            catch { return false; }
+        }
         static bool QuarantineCompare(FileStream original, FileStream candidate, ModRow row)
         {
             if (original.Length != row.Num || candidate.Length != row.Num) return false;
