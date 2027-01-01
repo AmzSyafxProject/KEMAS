@@ -191,16 +191,23 @@ namespace Kemas
             return n.Contains(@"\microsoft\windows\themes\") || n.EndsWith("transcodedwallpaper");
         }
 
-        static bool IsPending(string hklmKey)
+        static bool IsPending(string hklmKey, Func<string, bool> read)
         {
-            try { using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(hklmKey)) return k != null; } catch { return false; }
+            try { return read(hklmKey); } catch { return false; }
         }
         // never empty the Windows Update download cache while an update is waiting for a restart
         static string UpdatePendingGuard()
         {
-            if (IsPending(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired") ||
-                IsPending(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") ||
-                IsPending(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Services\Pending")) return "note_wu_pending";
+            return UpdatePendingGuardAt(hklmKey =>
+            {
+                using (var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(hklmKey)) return k != null;
+            });
+        }
+        internal static string UpdatePendingGuardAt(Func<string, bool> read)
+        {
+            if (IsPending(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired", read) ||
+                IsPending(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending", read) ||
+                IsPending(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Services\Pending", read)) return "note_wu_pending";
             return null;
         }
 

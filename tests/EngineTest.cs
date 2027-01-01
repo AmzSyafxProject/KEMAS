@@ -1304,6 +1304,38 @@ class T {
           File.Exists(providerDirect) && File.ReadAllText(providerDirect)=="direct",
           "K-04 incomplete provider prevents all target actions: "+providerCase);
     }
+    // K-04 safety guard failure is not permission to clean.
+    // No actual registry access or Windows Update service operations.
+    foreach(var guardCase in new[]{"clear","pending","registry-error","guard-error"})
+    {
+      var guardRoot=Path.Combine(root,"cleaner-guard-"+guardCase);
+      Directory.CreateDirectory(guardRoot);
+      var guardFile=Path.Combine(guardRoot,"keep.bin");
+      File.WriteAllText(guardFile,"keep");
+      int guardQueries=0,guardProviders=0,guardBefore=0,guardCustom=0,guardAfter=0;
+      var guardTarget=new CleanTarget {Key="fixture",
+        Guard=()=> {
+          if(guardCase=="guard-error") throw new IOException("fixture guard failure");
+          return Cleaner.UpdatePendingGuardAt(key=> {
+            guardQueries++;
+            if(guardCase=="registry-error" && guardQueries==2) throw new UnauthorizedAccessException();
+            return guardCase=="pending" && key.EndsWith(@"Services\Pending",StringComparison.Ordinal);
+          });
+        },
+        Folders=()=> { guardProviders++; return new[]{guardRoot}; },
+        Before=()=>guardBefore++,Custom=()=>guardCustom++,After=()=>guardAfter++};
+      var guardResult=new Cleaner().Clean(guardTarget);
+      if(guardCase=="clear")
+        Check(guardResult.State==ItemState.Done && guardResult.Freed==4 && !File.Exists(guardFile) &&
+          guardQueries==3 && guardProviders==2 && guardBefore==1 && guardCustom==1 && guardAfter==1,
+          "K-04 clear update safety guard permits ordinary fixture control");
+      else
+        Check(guardResult.State==ItemState.Skipped && guardResult.Freed==0 &&
+          guardResult.Notes.Contains(guardCase=="pending"?"note_wu_pending":"note_guard_failed") &&
+          guardProviders==0 && guardBefore==0 && guardCustom==0 && guardAfter==0 &&
+          File.Exists(guardFile) && File.ReadAllText(guardFile)=="keep",
+          "K-04 safety guard prevents all actions: "+guardCase);
+    }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
