@@ -486,6 +486,18 @@ class T {
       catch(IOException) { sourceSwapDenied=true; } catch(UnauthorizedAccessException) { sourceSwapDenied=true; }
     });
     Check(intentObserved && sourceSwapDenied,"S01 quarantine durably records intent before move and denies source path swap on verified handle");
+    Console.WriteLine("INFO quarantine actual move result="+quarantineResult+", source exists="+File.Exists(quarantineSource)+
+      ", payload exists="+File.Exists(quarantinePath)+", retained exists="+File.Exists(quarantineRow.DuplicateRetainedPath)+
+      ", journal exists="+File.Exists(quarantineJournal));
+    if(File.Exists(quarantinePath)) {
+      FileOps.CacheItem observedQuarantine;
+      bool observed=FileOps.TryReadDirectItem(quarantinePath,out observedQuarantine);
+      Console.WriteLine("INFO quarantine payload bytes match="+File.ReadAllBytes(quarantinePath).SequenceEqual(sameBytes)+
+        ", identity readable="+observed+", identity matches="+(observed &&
+          observedQuarantine.Id.VolumeSerial==quarantineRow.DuplicateFileId.VolumeSerial &&
+          observedQuarantine.Id.FileIdLow==quarantineRow.DuplicateFileId.FileIdLow &&
+          observedQuarantine.Id.FileIdHigh==quarantineRow.DuplicateFileId.FileIdHigh));
+    }
     FileOps.CacheItem quarantinedItem;
     Check(quarantineResult && File.Exists(quarantinePath) && !File.Exists(quarantineSource) &&
       File.ReadAllBytes(quarantinePath).SequenceEqual(sameBytes) &&

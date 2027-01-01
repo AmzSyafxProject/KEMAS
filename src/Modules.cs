@@ -437,7 +437,12 @@ namespace Kemas
                 Marshal.WriteIntPtr(info, rootOffset, destination.DangerousGetHandle());
                 Marshal.WriteInt32(info, lengthOffset, name.Length);
                 Marshal.Copy(name, 0, IntPtr.Add(info, nameOffset), name.Length);
-                return SetFileInformationByHandle(source, 3 /* FileRenameInfo */, info, (uint)size);
+                bool renamed = SetFileInformationByHandle(source, 3 /* FileRenameInfo */, info, (uint)size);
+#if KEMAS_ENGINE_TESTS
+                int renameError = renamed ? 0 : Marshal.GetLastWin32Error();
+                Console.WriteLine("INFO quarantine native rename result=" + renamed + ", win32=" + renameError);
+#endif
+                return renamed;
             }
             finally { Marshal.FreeHGlobal(info); GC.KeepAlive(destination); }
         }
