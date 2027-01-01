@@ -3206,18 +3206,30 @@ namespace Kemas
                     Ask(Tx("Shred permanently?", "Musnahkan selamanya?"), string.Format(Tx("{0} files ({1}) will be overwritten and deleted. This cannot be undone and they will not go to the Recycle Bin. Protected, changed or unavailable files will be skipped; an interruption may leave a partly overwritten file.", "{0} fail ({1}) akan ditulis ganti dan dipadam. Ini tidak boleh dibatalkan dan tidak masuk Tong Kitar Semula. Fail dilindungi, berubah atau tidak tersedia akan dilangkau; gangguan mungkin meninggalkan fail ditulis ganti sebahagian."), files.Count, Fmt.Size(files.Sum(f => f.Num))), Tx("Shred", "Musnahkan"), "E74D", true, () =>
                     {
                         var completed = new List<ModRow>();
-                        Run(() =>
+                        RunMaintenance(() => { }, () =>
                         {
                             foreach (var f in files)
+                            {
+                                if (cancelFlag) break;
                                 if (FileOps.ShredFile((string)f.Tag, f.ShredSnapshot)) completed.Add(f);
+                            }
                         }, () =>
                         {
                             int ok = completed.Count;
                             if (ok > 0) History.Add("clean", ModTitle("Shredder"), string.Format(Tx("{0} files shredded", "{0} fail dimusnahkan"), ok), string.Join("\n", completed.Select(f => f.C0)));
-                            shredList.Clear(); ModShredder();
+                            foreach (var f in files) shredList.Remove(f);
+                            if (currentPage == "PageShredder") ModShredder();
                             Toast(ok == files.Count ? string.Format(Tx("{0} of {1} shredded.", "{0} daripada {1} dimusnahkan."), ok, files.Count) :
                                 string.Format(Tx("{0} of {1} shredded. Other files may be unchanged or partly overwritten; inspect them before retrying.",
                                     "{0} daripada {1} dimusnahkan. Fail lain mungkin tidak berubah atau ditulis ganti sebahagian; semak sebelum mencuba semula."), ok, files.Count), ok == files.Count ? "E73E" : "E7BA");
+                        }, err =>
+                        {
+                            // An interrupted overwrite may already have changed bytes.
+                            // Require new explicit snapshots; never retry or report success.
+                            foreach (var f in files) shredList.Remove(f);
+                            if (currentPage == "PageShredder") ModShredder();
+                            Toast(Tx("Shredding did not finish. Files may have been partly overwritten; inspect them before selecting again.",
+                                "Pemusnahan tidak selesai. Fail mungkin ditulis ganti sebahagian; semak sebelum memilih semula."), "E916");
                         });
                     });
                 }, true));
