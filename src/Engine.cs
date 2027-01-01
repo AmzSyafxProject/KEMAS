@@ -379,32 +379,40 @@ namespace Kemas
         internal static IEnumerable<string> BrowserCachesAt(string local)
         {
             var list = new List<string>();
+            // Pin plain ancestors before enumeration or offering a cache leaf.
+            // WithPlainDirectory checks root-first without following reparse points,
+            // including a redirected profile or cache leaf.
+            Action<string> offer = path => FileOps.WithPlainDirectory(path, null, id =>
+            {
+                list.Add(path);
+                return true;
+            });
             var chromium = new[] { @"Google\Chrome\User Data", @"Microsoft\Edge\User Data", @"BraveSoftware\Brave-Browser\User Data", @"Vivaldi\User Data" };
             foreach (var rel in chromium)
             {
                 var root = Path.Combine(local, rel);
-                if (!Directory.Exists(root)) continue;
-                try
+                FileOps.WithPlainDirectory(root, null, id =>
                 {
-                    foreach (var prof in Directory.GetDirectories(root))
-                        foreach (var sub in new[] { "Cache", "Code Cache", "GPUCache" })
-                        {
-                            var p = Path.Combine(prof, sub);
-                            if (Directory.Exists(p)) list.Add(p);
-                        }
-                }
-                catch { }
-                foreach (var sub in new[] { "ShaderCache", "GrShaderCache" })
-                {
-                    var p = Path.Combine(root, sub);
-                    if (Directory.Exists(p)) list.Add(p);
-                }
+                    try
+                    {
+                        foreach (var prof in Directory.GetDirectories(root))
+                            foreach (var sub in new[] { "Cache", "Code Cache", "GPUCache" })
+                                offer(Path.Combine(prof, sub));
+                    }
+                    catch { }
+                    foreach (var sub in new[] { "ShaderCache", "GrShaderCache" })
+                        offer(Path.Combine(root, sub));
+                    return true;
+                });
             }
-            var opera = Path.Combine(local, @"Opera Software\Opera Stable\Cache");
-            if (Directory.Exists(opera)) list.Add(opera);
+            offer(Path.Combine(local, @"Opera Software\Opera Stable\Cache"));
             var ff = Path.Combine(local, @"Mozilla\Firefox\Profiles");
-            if (Directory.Exists(ff))
-                try { foreach (var prof in Directory.GetDirectories(ff)) { var p = Path.Combine(prof, "cache2"); if (Directory.Exists(p)) list.Add(p); } } catch { }
+            FileOps.WithPlainDirectory(ff, null, id =>
+            {
+                foreach (var prof in Directory.GetDirectories(ff))
+                    offer(Path.Combine(prof, "cache2"));
+                return true;
+            });
             return list;
         }
 
