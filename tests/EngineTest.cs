@@ -538,6 +538,79 @@ class T {
         !File.Exists(Path.Combine(quarantineVault,lockedQuarantineId.ToString("N")+".json")),
         "S01 quarantine refuses locked candidate before writing recovery intent");
     }
+    // S01 restore: reconstruct from durable journal, not in-memory scan rows.
+    var restoreQuarantineMethod=typeof(FileOps).GetMethod("TryRestoreQuarantinedDuplicate",
+      System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+    Func<string,Guid,string,Action,bool> restoreQuarantine=(vault,id,scope,beforeRename)=>
+      restoreQuarantineMethod!=null && (bool)restoreQuarantineMethod.Invoke(null,new object[]{vault,id,scope,beforeRename});
+    FileOps.CacheItem restoredQuarantineItem;
+    Check(restoreQuarantine(quarantineVault,quarantineId,root,null) &&
+      !File.Exists(quarantinePath) && File.Exists(quarantineJournal) &&
+      File.Exists(quarantineSource) && File.ReadAllBytes(quarantineSource).SequenceEqual(sameBytes) &&
+      FileOps.TryReadDirectItem(quarantineSource,out restoredQuarantineItem) &&
+      restoredQuarantineItem.Id.VolumeSerial==quarantineRow.DuplicateFileId.VolumeSerial &&
+      restoredQuarantineItem.Id.FileIdLow==quarantineRow.DuplicateFileId.FileIdLow &&
+      restoredQuarantineItem.Id.FileIdHigh==quarantineRow.DuplicateFileId.FileIdHigh &&
+      File.ReadAllBytes(quarantineRow.DuplicateRetainedPath).SequenceEqual(sameBytes),
+      "S01 quarantine restore reconstructs from journal and restores exact identity without consuming recovery record");
+    var restoreRaceRow=quarantineFixture(); var restoreRaceId=Guid.NewGuid();
+    var restoreRaceSource=(string)restoreRaceRow.Tag;
+    var restoreRacePayload=Path.Combine(quarantineVault,restoreRaceId.ToString("N")+".bin");
+    var restoreRaceJournal=Path.Combine(quarantineVault,restoreRaceId.ToString("N")+".json");
+    Check(quarantineMove(restoreRaceRow,quarantineVault,restoreRaceId,null),"S01 actual quarantine restore collision fixture prepared");
+    bool restoreLateInjected=false;
+    var restoreRaceResult=restoreQuarantine(quarantineVault,restoreRaceId,root,()=>{
+      File.WriteAllBytes(restoreRaceSource,differentBytes); restoreLateInjected=true;
+    });
+    Check(restoreLateInjected && !restoreRaceResult && File.Exists(restoreRaceJournal) &&
+      File.ReadAllBytes(restoreRaceSource).SequenceEqual(differentBytes) &&
+      File.ReadAllBytes(restoreRacePayload).SequenceEqual(sameBytes),
+      "S01 quarantine restore refuses late original-path collision without losing either file");
+    // Retry once the synthetic conflicting file is moved aside.
+    if(!File.Exists(restoreRaceSource)) File.WriteAllBytes(restoreRaceSource,differentBytes);
+    var restoreRaceParked=restoreRaceSource+".conflict";
+    File.Move(restoreRaceSource,restoreRaceParked);
+    Check(restoreQuarantine(quarantineVault,restoreRaceId,root,null) &&
+      File.Exists(restoreRaceJournal) && !File.Exists(restoreRacePayload) &&
+      File.ReadAllBytes(restoreRaceSource).SequenceEqual(sameBytes) &&
+      File.ReadAllBytes(restoreRaceParked).SequenceEqual(differentBytes),
+      "S01 quarantine restore retries same journal after conflict is resolved");
+    var restoreParentRow=quarantineFixture(); var restoreParentId=Guid.NewGuid();
+    var restoreParentSource=(string)restoreParentRow.Tag;
+    var restoreParentPayload=Path.Combine(quarantineVault,restoreParentId.ToString("N")+".bin");
+    Check(quarantineMove(restoreParentRow,quarantineVault,restoreParentId,null),"S01 restore replaced-parent fixture prepared");
+    var restoreOriginalParent=Path.GetDirectoryName(restoreParentSource);
+    Directory.Move(restoreOriginalParent,restoreOriginalParent+".parked"); Directory.CreateDirectory(restoreOriginalParent);
+    Check(!restoreQuarantine(quarantineVault,restoreParentId,root,null) && !File.Exists(restoreParentSource) &&
+      File.ReadAllBytes(restoreParentPayload).SequenceEqual(sameBytes),
+      "S01 quarantine restore refuses replaced original parent identity");
+    var restoreChangedRow=quarantineFixture(); var restoreChangedId=Guid.NewGuid();
+    var restoreChangedPayload=Path.Combine(quarantineVault,restoreChangedId.ToString("N")+".bin");
+    Check(quarantineMove(restoreChangedRow,quarantineVault,restoreChangedId,null),"S01 restore changed-payload fixture prepared");
+    File.WriteAllBytes(restoreChangedPayload,differentBytes);
+    Check(!restoreQuarantine(quarantineVault,restoreChangedId,root,null) &&
+      !File.Exists((string)restoreChangedRow.Tag) && File.ReadAllBytes(restoreChangedPayload).SequenceEqual(differentBytes),
+      "S01 quarantine restore refuses changed payload content at equal size");
+    var restoreSwappedRow=quarantineFixture(); var restoreSwappedId=Guid.NewGuid();
+    var restoreSwappedPayload=Path.Combine(quarantineVault,restoreSwappedId.ToString("N")+".bin");
+    Check(quarantineMove(restoreSwappedRow,quarantineVault,restoreSwappedId,null),"S01 restore substituted-payload fixture prepared");
+    File.Move(restoreSwappedPayload,restoreSwappedPayload+".parked"); File.WriteAllBytes(restoreSwappedPayload,sameBytes);
+    Check(!restoreQuarantine(quarantineVault,restoreSwappedId,root,null) &&
+      !File.Exists((string)restoreSwappedRow.Tag) && File.Exists(restoreSwappedPayload+".parked") &&
+      File.ReadAllBytes(restoreSwappedPayload).SequenceEqual(sameBytes),
+      "S01 quarantine restore refuses same-bytes replacement payload identity");
+    var restoreScopeRow=quarantineFixture(); var restoreScopeId=Guid.NewGuid();
+    var restoreScopePayload=Path.Combine(quarantineVault,restoreScopeId.ToString("N")+".bin");
+    var restoreScopeJournal=Path.Combine(quarantineVault,restoreScopeId.ToString("N")+".json");
+    Check(quarantineMove(restoreScopeRow,quarantineVault,restoreScopeId,null),"S01 restore scope/journal fixture prepared");
+    var differentRestoreScope=Path.Combine(root,"other-scope"); Directory.CreateDirectory(differentRestoreScope);
+    Check(!restoreQuarantine(quarantineVault,restoreScopeId,differentRestoreScope,null) &&
+      !File.Exists((string)restoreScopeRow.Tag) && File.Exists(restoreScopePayload),
+      "S01 quarantine restore refuses original path outside trusted scope");
+    File.WriteAllText(restoreScopeJournal,"{ incomplete journal");
+    Check(!restoreQuarantine(quarantineVault,restoreScopeId,root,null) &&
+      !File.Exists((string)restoreScopeRow.Tag) && File.ReadAllBytes(restoreScopePayload).SequenceEqual(sameBytes),
+      "S01 quarantine restore preserves payload when recovery journal is malformed");
     // S01 RED: scan and pre-recycle both call the same empty-tree predicate.
     // Untrusted/unvisited descendants must not be treated as verified empty.
     var emptySafetyRoot=Path.Combine(root,"empty-safety");
