@@ -11,7 +11,51 @@ class T {
   static IEnumerable<TItem> IncompleteProvider<TItem>(TItem first) { yield return first; throw new IOException("fixture provider failed"); }
   static int fails=0;
   static void Check(bool ok, string what){ Console.WriteLine((ok?"PASS ":"FAIL ")+what); if(!ok) fails++; }
-  static int Main(){
+  // S02 contract: production maintenance lease must exclude a second process
+  // and same-thread re-entry, but allow a new owner after release/exception.
+  // Reflection permits an actual RED run before the production boundary exists.
+  static IDisposable TryMaintenanceLease(string scope) {
+    var type=typeof(App).Assembly.GetType("Kemas.MaintenanceGate");
+    if (type==null) return null;
+    var method=type.GetMethod("TryAcquire", System.Reflection.BindingFlags.Static |
+      System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic,
+      null, new[]{typeof(string)}, null);
+    return method==null ? null : method.Invoke(null,new object[]{scope}) as IDisposable;
+  }
+  static int ProbeMaintenanceLease(string scope) {
+    using (var lease=TryMaintenanceLease(scope)) { return lease==null ? 2 : 0; }
+  }
+  static int RunMaintenanceProbe(string scope) {
+    var exe=System.Reflection.Assembly.GetExecutingAssembly().Location;
+    using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,
+      "--maintenance-probe "+scope) { UseShellExecute=false, CreateNoWindow=true })) {
+      if (!proc.WaitForExit(10000)) { proc.Kill(); return -1; }
+      return proc.ExitCode;
+    }
+  }
+  static int Main(string[] args){
+    if (args.Length==2 && args[0]=="--maintenance-probe") return ProbeMaintenanceLease(args[1]);
+    // Unique fixture name: no contact with the real app or user data.
+    string gateScope="KEMAS-test-"+Guid.NewGuid().ToString("N");
+    bool acquired=false, excludesReentry=false, excludesOtherProcess=false;
+    using (var lease=TryMaintenanceLease(gateScope)) {
+      acquired=lease!=null;
+      if (acquired) {
+        using (var nested=TryMaintenanceLease(gateScope)) { excludesReentry=nested==null; }
+        excludesOtherProcess=RunMaintenanceProbe(gateScope)==2;
+      }
+    }
+    Check(acquired, "S02 maintenance gate permits the first owner");
+    Check(excludesReentry, "S02 maintenance gate refuses reentrant operations");
+    Check(excludesOtherProcess, "S02 maintenance gate refuses another process while held");
+    Check(RunMaintenanceProbe(gateScope)==0, "S02 maintenance gate releases for a new process");
+    bool exceptionReleased=false;
+    try {
+      using(var lease=TryMaintenanceLease(gateScope)) {
+        if (lease!=null) throw new InvalidOperationException("synthetic worker failure");
+      }
+    } catch(InvalidOperationException) { exceptionReleased=RunMaintenanceProbe(gateScope)==0; }
+    Check(exceptionReleased, "S02 maintenance gate releases after a worker exception");
     string root=Path.Combine(Path.GetTempPath(),"kemas-tests-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
     // --- custom rules
     var rules=new List<OrgRule>{ new OrgRule("Gambar Saya", ".JPG, png;*.webp"), new OrgRule("Projek/Edit", "prproj aep"), new OrgRule("", "zip") };
