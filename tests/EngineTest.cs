@@ -33,7 +33,24 @@ class T {
       return proc.ExitCode;
     }
   }
+  // Exercise the actual scheduled-entry wrapper with a harmless synthetic
+  // worker, never the real cleaner. The production wrapper contract is RED first.
+  static int RunScheduledFixture(Func<int> work) {
+    var method=typeof(AutoClean).GetMethod("Run", System.Reflection.BindingFlags.Static |
+      System.Reflection.BindingFlags.NonPublic, null, new[]{typeof(Func<int>)}, null);
+    return method==null ? -99 : (int)method.Invoke(null,new object[]{work});
+  }
+  static int RunScheduledChild() {
+    var exe=System.Reflection.Assembly.GetExecutingAssembly().Location;
+    using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(exe,
+      "--scheduled-lease-fixture") { UseShellExecute=false, CreateNoWindow=true })) {
+      if (!proc.WaitForExit(10000)) { proc.Kill(); return -1; }
+      return proc.ExitCode;
+    }
+  }
   static int Main(string[] args){
+    if (args.Length==1 && args[0]=="--scheduled-lease-fixture")
+      return RunScheduledFixture(()=>17);
     if (args.Length==2 && args[0]=="--maintenance-probe") return ProbeMaintenanceLease(args[1]);
     // Unique fixture name: no contact with the real app or user data.
     string gateScope="KEMAS-test-"+Guid.NewGuid().ToString("N");
@@ -56,6 +73,24 @@ class T {
       }
     } catch(InvalidOperationException) { exceptionReleased=RunMaintenanceProbe(gateScope)==0; }
     Check(exceptionReleased, "S02 maintenance gate releases after a worker exception");
+    // Use the actual user's SID lease on this isolated Windows CI runner.
+    // The injected worker only increments a local integer; no cleaner, history,
+    // notifications, settings save or file changes run in any probe.
+    int scheduledCalls=0, busyResult=-99, childBusy=-99;
+    using (var lease=MaintenanceGate.TryAcquire()) {
+      Check(lease!=null, "S02 scheduled test acquired real SID lease");
+      if (lease!=null) {
+        busyResult=RunScheduledFixture(()=>{ scheduledCalls++; return 17; });
+        childBusy=RunScheduledChild();
+      }
+    }
+    Check(busyResult==2 && scheduledCalls==0, "S02 scheduled gate refuses busy entry without calling worker");
+    Check(childBusy==2, "S02 scheduled entry refuses competing process with same SID");
+    Check(RunScheduledFixture(()=>{ scheduledCalls++; return 17; })==17 && scheduledCalls==1,
+      "S02 scheduled gate calls worker once and preserves result when free");
+    Check(RunScheduledFixture(()=>{ throw new InvalidOperationException("synthetic scheduled failure"); })==1,
+      "S02 scheduled worker exception reports nonzero failure");
+    Check(RunScheduledChild()==17, "S02 scheduled gate releases after exception and permits next process");
     string root=Path.Combine(Path.GetTempPath(),"kemas-tests-"+Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
     // --- custom rules
     var rules=new List<OrgRule>{ new OrgRule("Gambar Saya", ".JPG, png;*.webp"), new OrgRule("Projek/Edit", "prproj aep"), new OrgRule("", "zip") };
