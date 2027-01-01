@@ -191,10 +191,6 @@ namespace Kemas
             return n.Contains(@"\microsoft\windows\themes\") || n.EndsWith("transcodedwallpaper");
         }
 
-        static bool IsPending(string hklmKey, Func<string, bool> read)
-        {
-            try { return read(hklmKey); } catch { return false; }
-        }
         // never empty the Windows Update download cache while an update is waiting for a restart
         static string UpdatePendingGuard()
         {
@@ -205,10 +201,15 @@ namespace Kemas
         }
         internal static string UpdatePendingGuardAt(Func<string, bool> read)
         {
-            if (IsPending(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired", read) ||
-                IsPending(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending", read) ||
-                IsPending(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Services\Pending", read)) return "note_wu_pending";
-            return null;
+            try
+            {
+                if (read(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired") ||
+                    read(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending") ||
+                    read(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Services\Pending")) return "note_wu_pending";
+                return null;
+            }
+            // Unknown is not permission to clear an update cache.
+            catch { return "note_guard_failed"; }
         }
 
         static string Norm(string p) { try { return Path.GetFullPath(p).TrimEnd('\\', '/').ToLowerInvariant(); } catch { return p.ToLowerInvariant(); } }
@@ -778,7 +779,7 @@ namespace Kemas
             RefreshProtected();
             if (t.Guard != null)
             {
-                string why = null; try { why = t.Guard(); } catch { }
+                string why; try { why = t.Guard(); } catch { why = "note_guard_failed"; }
                 if (why != null) { r.State = ItemState.Skipped; r.Notes.Add(why); return r; }
             }
             var directSnapshot = new List<FileOps.CacheItem>();

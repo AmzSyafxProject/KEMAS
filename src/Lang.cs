@@ -469,6 +469,7 @@ namespace Kemas
             A("admin_run_fail", "Windows did not allow KEMAS to run as administrator here. The installer edition on the KEMAS website can clean this item.", "Windows tidak membenarkan KEMAS dijalankan sebagai pentadbir di sini. Edisi pemasang di laman web KEMAS boleh membersihkan item ini.");
             A("note_admin_needed", "needs administrator rights, which the Store edition does not use. The installer edition on the KEMAS website can clean this.", "perlu hak pentadbir, yang tidak digunakan edisi Store. Edisi pemasang di laman web KEMAS boleh membersihkannya.");
             A("note_wu_pending", "skipped: a Windows update is waiting for a restart", "dilangkau: kemas kini Windows sedang menunggu restart");
+            A("note_guard_failed", "skipped: safety check could not be completed; no files removed", "dilangkau: pemeriksaan keselamatan tidak dapat diselesaikan; tiada fail dibuang");
             A("note_recent", "temp files newer than 24 hours were kept (see Settings)", "fail temp lebih baharu dari 24 jam disimpan (lihat Tetapan)");
             A("note_capture_budget", "cleanup skipped: folder inspection limit reached; no files removed from this category", "pembersihan dilangkau: had pemeriksaan folder dicapai; tiada fail dibuang daripada kategori ini");
             A("note_capture_failed", "cleanup skipped: inspection did not complete; no files removed from this category", "pembersihan dilangkau: pemeriksaan tidak lengkap; tiada fail dibuang daripada kategori ini");
