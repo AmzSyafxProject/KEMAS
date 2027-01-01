@@ -50,6 +50,7 @@ namespace Kemas
         internal string CacheSnapshotPath, CacheSnapshotScope;
         internal FileOps.DuplicateFileIdentity CacheSnapshotScopeId;
         internal List<FileOps.CacheItem> CacheSnapshot;
+        internal FileOps.CacheItem ShredSnapshot;
         internal string EmptyFolderScopePath, EmptyFolderSnapshotPath;
         internal FileOps.DuplicateFileIdentity EmptyFolderScopeId, EmptyFolderId;
         public long Num;
@@ -999,22 +1000,40 @@ namespace Kemas
             catch { } // Keep incomplete result with no records.
             return result;
         }
-        // Testable seam for the existing confirmed Shredder operation.
-        // RED extraction only: behavior is unchanged until safety tests pass.
+        // Only an explicitly selected, unchanged, ordinary file can be
+        // shredded. The validated exclusive handle is used for both overwrite
+        // and disposition; never reset attributes or reopen/rename by path.
         internal static bool ShredFile(string path, CacheItem expected)
         {
             try
             {
-                File.SetAttributes(path, FileAttributes.Normal);
-                using (var rnd = RandomNumberGenerator.Create())
-                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None))
+                if (expected == null || expected.Directory || !QuarantineOrdinaryPath(path)) return false;
+                path = Path.GetFullPath(path);
+                if (RecoveryNameInPath(path) || !StringComparer.OrdinalIgnoreCase.Equals(path, expected.Path)) return false;
+                return WithPlainDirectory(Path.GetDirectoryName(path), null, parentId =>
                 {
-                    var buf = new byte[1 << 16]; long left = fs.Length;
-                    while (left > 0) { rnd.GetBytes(buf); int n = (int)Math.Min(buf.Length, left); fs.Write(buf, 0, n); left -= n; }
-                    fs.Flush(true);
-                }
-                var next = Path.Combine(Path.GetDirectoryName(path), Guid.NewGuid().ToString("N"));
-                File.Move(path, next); File.Delete(next); return true;
+                    using (var handle = CreateFileW(path, 0x40010080u, 0u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero))
+                    {
+                        CacheItem actual; CacheHandleInfo info;
+                        if (RecoveryHandleProtected(handle) || !ReadCacheHandle(handle, path, out actual, out info) ||
+                            actual.Directory || info.Links != 1 || (info.Attributes & (uint)FileAttributes.ReadOnly) != 0 ||
+                            !SameDuplicateIdentity(actual.Id, expected.Id) || actual.Bytes != expected.Bytes ||
+                            actual.Written != expected.Written) return false;
+                        using (var rnd = RandomNumberGenerator.Create())
+                        using (var fs = new FileStream(handle, FileAccess.Write, 64 * 1024, false))
+                        {
+                            var buf = new byte[64 * 1024]; long left = actual.Bytes;
+                            while (left > 0)
+                            {
+                                rnd.GetBytes(buf); int n = (int)Math.Min(buf.Length, left);
+                                fs.Write(buf, 0, n); left -= n;
+                            }
+                            fs.Flush(true);
+                            byte delete = 1;
+                            return SetFileInformationByHandle(handle, 4 /* FileDispositionInfo */, ref delete, 1u);
+                        }
+                    }
+                });
             }
             catch { return false; }
         }
@@ -2942,24 +2961,41 @@ namespace Kemas
                 Btn(Tx("Add files", "Tambah fail"), false, () =>
                 {
                     var dlg = new Microsoft.Win32.OpenFileDialog { Multiselect = true };
-                    if (dlg.ShowDialog() == true) { foreach (var f in dlg.FileNames) if (!shredList.Any(r => (string)r.Tag == f)) { var fi = new FileInfo(f); shredList.Add(new ModRow { C0 = fi.Name, C1 = fi.DirectoryName, C2 = Fmt.Size(fi.Length), Num = fi.Length, Tag = f }); } ModShredder(); }
+                    if (dlg.ShowDialog() == true)
+                    {
+                        int skipped = 0;
+                        foreach (var f in dlg.FileNames)
+                        {
+                            if (shredList.Any(r => StringComparer.OrdinalIgnoreCase.Equals((string)r.Tag, f))) continue;
+                            FileOps.CacheItem snapshot;
+                            if (!FileOps.TryReadDirectItem(f, out snapshot)) { skipped++; continue; }
+                            shredList.Add(new ModRow { C0 = Path.GetFileName(snapshot.Path), C1 = Path.GetDirectoryName(snapshot.Path),
+                                C2 = Fmt.Size(snapshot.Bytes), Num = snapshot.Bytes, Tag = snapshot.Path, ShredSnapshot = snapshot });
+                        }
+                        ModShredder();
+                        if (skipped > 0) Toast(string.Format(Tx("{0} unavailable or protected files skipped.", "{0} fail tidak tersedia atau dilindungi dilangkau."), skipped), "E7BA");
+                    }
                 }),
                 Btn(Tx("Clear list", "Kosongkan senarai"), false, () => { shredList.Clear(); ModShredder(); }),
                 Btn(Tx("Shred permanently", "Musnahkan selamanya"), false, () =>
                 {
                     if (shredList.Count == 0) { Toast(Tx("Add files first.", "Tambah fail dahulu."), "E7BA"); return; }
                     var files = shredList.ToList();
-                    Ask(Tx("Shred permanently?", "Musnahkan selamanya?"), string.Format(Tx("{0} files ({1}) will be overwritten and deleted. This cannot be undone and they will not go to the Recycle Bin.", "{0} fail ({1}) akan ditulis ganti dan dipadam. Ini tidak boleh dibatalkan dan tidak masuk Tong Kitar Semula."), files.Count, Fmt.Size(files.Sum(f => f.Num))), Tx("Shred", "Musnahkan"), "E74D", true, () =>
+                    Ask(Tx("Shred permanently?", "Musnahkan selamanya?"), string.Format(Tx("{0} files ({1}) will be overwritten and deleted. This cannot be undone and they will not go to the Recycle Bin. Protected, changed or unavailable files will be skipped; an interruption may leave a partly overwritten file.", "{0} fail ({1}) akan ditulis ganti dan dipadam. Ini tidak boleh dibatalkan dan tidak masuk Tong Kitar Semula. Fail dilindungi, berubah atau tidak tersedia akan dilangkau; gangguan mungkin meninggalkan fail ditulis ganti sebahagian."), files.Count, Fmt.Size(files.Sum(f => f.Num))), Tx("Shred", "Musnahkan"), "E74D", true, () =>
                     {
-                        int ok = 0;
+                        var completed = new List<ModRow>();
                         Run(() =>
                         {
                             foreach (var f in files)
-                                if (FileOps.ShredFile((string)f.Tag, null)) ok++;
+                                if (FileOps.ShredFile((string)f.Tag, f.ShredSnapshot)) completed.Add(f);
                         }, () =>
                         {
-                            History.Add("clean", ModTitle("Shredder"), string.Format(Tx("{0} files shredded", "{0} fail dimusnahkan"), ok), string.Join("\n", files.Select(f => f.C0)));
-                            shredList.Clear(); Toast(string.Format(Tx("{0} of {1} shredded.", "{0} daripada {1} dimusnahkan."), ok, files.Count), "E73E"); ModShredder();
+                            int ok = completed.Count;
+                            if (ok > 0) History.Add("clean", ModTitle("Shredder"), string.Format(Tx("{0} files shredded", "{0} fail dimusnahkan"), ok), string.Join("\n", completed.Select(f => f.C0)));
+                            shredList.Clear(); ModShredder();
+                            Toast(ok == files.Count ? string.Format(Tx("{0} of {1} shredded.", "{0} daripada {1} dimusnahkan."), ok, files.Count) :
+                                string.Format(Tx("{0} of {1} shredded. Other files may be unchanged or partly overwritten; inspect them before retrying.",
+                                    "{0} daripada {1} dimusnahkan. Fail lain mungkin tidak berubah atau ditulis ganti sebahagian; semak sebelum mencuba semula."), ok, files.Count), ok == files.Count ? "E73E" : "E7BA");
                         });
                     });
                 }, true));
