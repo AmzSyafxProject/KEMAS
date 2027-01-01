@@ -807,17 +807,19 @@ namespace Kemas
         {
             var items = sel.Select(t => Tuple.Create(t.Key, L.T("t_" + t.Key))).ToList();
             if (trim) items.Add(Tuple.Create("ram", L.T("free_ram_item")));
-            engMode = "clean";
-            ShowOverlay(L.T("ov_clean"), L.T("ov_clean_d"), items);
             var c = new Cleaner { SkipRecentTemp = S.SkipRecentTemp, RemoveLockedAtRestart = S.RemoveLockedAtRestart };
-            activeCleaner = c;
             var results = new List<CleanResult>();
             long ram = -1;
             bool browserOpen = sel.Any(t => t.Key == "browser") && Cleaner.BrowserRunning();
             int total = items.Count, i = 0;
             var watch = Stopwatch.StartNew();
-            Log(L.T("clean_start"));
-            Run(() =>
+            RunMaintenance(() =>
+            {
+                engMode = "clean";
+                activeCleaner = c;
+                ShowOverlay(L.T("ov_clean"), L.T("ov_clean_d"), items);
+                Log(L.T("clean_start"));
+            }, () =>
             {
                 foreach (var t in sel)
                 {
@@ -911,6 +913,19 @@ namespace Kemas
                 foreach (var r in results) rc.AppendLine(L.T("t_" + r.Key) + ": " + (r.State == ItemState.Skipped ? L.T("hist_skipped") : Fmt.Size(r.Freed)) + (r.Locked > 0 ? "  (" + string.Format(L.T("note_locked"), r.Locked) + ")" : ""));
                 History.Add("clean", L.T("smart"), string.Format(L.T("hist_freed"), Fmt.Size(freed)) + (skipped > 0 ? "  ·  " + string.Format(L.T("chip_skipped"), skipped) : ""), rc.ToString());
                 RefreshHistory();
+            }, err =>
+            {
+                activeCleaner = null;
+                // Unexpected errors are not a successful cleanup. Stop the
+                // overlay immediately before permitting another operation.
+                OvUntrack();
+                StopScene();
+                var overlay = E<Grid>("Overlay");
+                overlay.BeginAnimation(UIElement.OpacityProperty, null);
+                overlay.Visibility = Visibility.Collapsed;
+                engMode = "op"; engAgain = null; engFinish = null;
+                Toast(Tx("Cleaning did not finish. Some changes may have occurred; scan again.",
+                    "Pembersihan tidak selesai. Sebahagian perubahan mungkin berlaku; imbas semula."), "E916");
             });
         }
 

@@ -865,6 +865,60 @@ namespace Kemas
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
 
+        /// Destructive foreground work shares the scheduled cleaner's SID lease.
+        /// The UI thread owns the mutex from preparation through completion;
+        /// the worker never releases a thread-affine mutex.
+        bool RunMaintenance(Action prepare, Action work, Action done, Action<Exception> failed)
+        {
+            W.Dispatcher.VerifyAccess();
+            if (busy) { Toast(L.T("please_wait"), "E916"); return false; }
+            var lease = MaintenanceGate.TryAcquire();
+            if (lease == null) { Toast(L.T("please_wait"), "E916"); return false; }
+
+            // Completion and exception handling both execute on the acquiring UI thread.
+            Action<Exception> finish = err =>
+            {
+                try
+                {
+                    if (err != null)
+                    {
+                        global::Kemas.Log.Error("Maintenance", err);
+                        failed(err);
+                    }
+                    else
+                    {
+                        try { done(); }
+                        catch (Exception ex) { global::Kemas.Log.Error("MaintenanceDone", ex); failed(ex); }
+                    }
+                }
+                catch (Exception ex) { global::Kemas.Log.Error("MaintenanceFinish", ex); }
+                finally
+                {
+                    try { lease.Dispose(); }
+                    finally { SetBusy(false); }
+                }
+            };
+
+            try
+            {
+                SetBusy(true);
+                cancelFlag = false;
+                prepare();
+                Task.Factory.StartNew(() =>
+                {
+                    Exception err = null;
+                    try { work(); } catch (Exception ex) { err = ex; }
+                    Ui(() => finish(err));
+                }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                finish(ex);
+                return false;
+            }
+        }
+
         // ================================================================ dashboard
         void UpdateStats()
         {
