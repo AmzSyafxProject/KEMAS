@@ -1365,6 +1365,40 @@ class T {
         File.Exists(guardLateFile) && File.ReadAllText(guardLateFile)=="keep",
         "K-04 guard rechecked after capture before any action: "+guardLateCase);
     }
+    // K-04 a prerequisite preparation failure is not an independent
+    // custom cleanup failure: no subsequent destructive steps may start.
+    foreach(var prepCase in new[]{"complete","clean-exception","io-exception","size-change"})
+    {
+      var prepRoot=Path.Combine(root,"cleaner-prep-"+prepCase);
+      var prepFolder=Path.Combine(prepRoot,"Cache");
+      Directory.CreateDirectory(prepFolder);
+      var prepFolderFile=Path.Combine(prepFolder,"folder.bin");
+      var prepDirect=Path.Combine(prepRoot,"direct.bin");
+      File.WriteAllText(prepFolderFile,"folder"); File.WriteAllText(prepDirect,"direct");
+      int prepBefore=0,prepCustom=0,prepAfter=0;
+      bool prepState=false;
+      long prepEstimate=prepCase=="size-change"?100:0;
+      var prepTarget=new CleanTarget {Key="fixture",Folders=()=>new[]{prepFolder},Files=()=>new[]{new FileInfo(prepDirect)},
+        CustomSize=()=>prepEstimate,
+        Before=()=> {
+          prepBefore++; prepState=true;
+          if(prepCase=="clean-exception") throw new CleanException("err_access");
+          if(prepCase=="io-exception") throw new UnauthorizedAccessException();
+          if(prepCase=="size-change"){ prepEstimate=0; throw new UnauthorizedAccessException(); }
+        },
+        Custom=()=>prepCustom++,After=()=> {prepAfter++;prepState=false;}};
+      var prepResult=new Cleaner().Clean(prepTarget);
+      if(prepCase=="complete")
+        Check(prepResult.State==ItemState.Done && prepResult.Freed==12 &&
+          prepBefore==1 && prepCustom==1 && prepAfter==1 && !prepState &&
+          !File.Exists(prepFolderFile) && !File.Exists(prepDirect),"K-04 successful preparation and teardown control");
+      else
+        Check(prepResult.State==ItemState.Partial && prepResult.Freed==0 &&
+          prepResult.Notes.Contains("err_access") && prepBefore==1 && prepCustom==0 && prepAfter==1 && !prepState &&
+          File.Exists(prepFolderFile) && File.ReadAllText(prepFolderFile)=="folder" &&
+          File.Exists(prepDirect) && File.ReadAllText(prepDirect)=="direct",
+          "K-04 failed preparation prevents subsequent actions and still tears down: "+prepCase);
+    }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
