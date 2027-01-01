@@ -332,8 +332,26 @@ jobs:
                       ((Button)w.FindName("BtnDialogNo")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                       if(Directory.Exists(dupUiVault) || !File.Exists(dupUiA) || !File.Exists(dupUiB))
                         throw new InvalidOperationException("S01 cancel duplicate move changed files or created vault.");
-                      moveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                      ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); waitDuplicateUi();
+                      var dupGateIssues=new System.Collections.Generic.List<string>();
+                      byte[] dupHistoryBefore=File.Exists(History.FilePath)?File.ReadAllBytes(History.FilePath):null;
+                      Func<bool> dupHistoryUnchanged=()=>File.Exists(History.FilePath)==(dupHistoryBefore!=null) &&
+                        (dupHistoryBefore==null || File.ReadAllBytes(History.FilePath).SequenceEqual(dupHistoryBefore));
+                      using(var heldDupMove=MaintenanceGate.TryAcquire()) {
+                        if(heldDupMove==null) throw new InvalidOperationException("S02 duplicate move fixture lease unavailable.");
+                        moveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        bool moveEntered=(bool)dupUiBusy.GetValue(main);
+                        waitDuplicateUi();
+                        if(moveEntered || Directory.Exists(dupUiVault) || !File.Exists(dupUiA) || !File.Exists(dupUiB) ||
+                          !object.ReferenceEquals(readDuplicateUi().OfType<DataGrid>().SingleOrDefault(),moveTable) ||
+                          moveTable.Items.OfType<ModRow>().Count(row=>row.Sel)!=2 || !dupHistoryUnchanged())
+                          dupGateIssues.Add("S02 actual duplicate move accepted held lease or changed selected rows/vault/history.");
+                        else Console.WriteLine("PASS S02 actual duplicate move refuses held lease without selection, vault, file or history mutation.");
+                      }
+                      if(File.Exists(dupUiA) && File.Exists(dupUiB)) {
+                        moveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); waitDuplicateUi();
+                      }
                       var movedInventory=FileOps.InspectUserQuarantine(dupUiRoot,()=>false,100);
                       if(!movedInventory.Complete || movedInventory.Records.Count!=2 ||
                          movedInventory.Records.Any(record=>record.State!=FileOps.QuarantineState.Recoverable) ||
@@ -366,8 +384,26 @@ jobs:
                       ((Button)w.FindName("BtnDialogNo")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                       if(File.Exists(dupUiA) || !File.Exists(Path.Combine(dupUiVault,seedIds[dupUiA].ToString("N")+".bin")))
                         throw new InvalidOperationException("S01 recovery cancel changed files.");
-                      restoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                      ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); waitDuplicateUi();
+                      var readyPayload=Path.Combine(dupUiVault,seedIds[dupUiA].ToString("N")+".bin");
+                      var journalSnapshot=Directory.GetFiles(dupUiVault).ToDictionary(path=>path,File.ReadAllBytes);
+                      using(var heldDupRestore=MaintenanceGate.TryAcquire()) {
+                        if(heldDupRestore==null) throw new InvalidOperationException("S02 duplicate restore fixture lease unavailable.");
+                        restoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        bool restoreEntered=(bool)dupUiBusy.GetValue(main);
+                        waitDuplicateUi();
+                        if(restoreEntered || File.Exists(dupUiA) || !File.Exists(readyPayload) ||
+                          Directory.GetFiles(dupUiVault).Length!=journalSnapshot.Count ||
+                          journalSnapshot.Any(entry=>!File.Exists(entry.Key) || !File.ReadAllBytes(entry.Key).SequenceEqual(entry.Value)) ||
+                          !object.ReferenceEquals(readDuplicateUi().OfType<DataGrid>().SingleOrDefault(),recoveryTable) ||
+                          !object.ReferenceEquals(recoveryTable.SelectedItem,readyRow) || !dupHistoryUnchanged())
+                          dupGateIssues.Add("S02 actual duplicate restore accepted held lease or changed selection/vault/journal/history.");
+                        else Console.WriteLine("PASS S02 actual duplicate restore refuses held lease without selection, payload, journal or history mutation.");
+                      }
+                      if(!File.Exists(dupUiA)) {
+                        restoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                        ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); waitDuplicateUi();
+                      }
                       if(!File.Exists(dupUiA) || !File.ReadAllBytes(dupUiA).SequenceEqual(dupUiBytes) ||
                          !File.ReadAllBytes(dupUiKeep).SequenceEqual(dupUiBytes) || File.ReadAllText(dupUiB)!="occupied" ||
                          File.Exists(Path.Combine(dupUiVault,seedIds[dupUiA].ToString("N")+".bin")) ||
@@ -385,6 +421,8 @@ jobs:
                          File.ReadAllText(dupUiB)!="occupied" || !File.Exists(Path.Combine(dupUiVault,seedIds[dupUiB].ToString("N")+".bin")))
                         throw new InvalidOperationException("S01 damaged marker must disable recovery actions without changing data.");
                       Console.WriteLine("PASS S01 localized incomplete recovery inventory fails closed.");
+                      if(AutoClean.Run(()=>17)!=17) throw new InvalidOperationException("S02 duplicate action leaked maintenance lease.");
+                      if(dupGateIssues.Count>0) throw new InvalidOperationException(string.Join(" | ",dupGateIssues));
                     } finally {
                       dupUiPageField.SetValue(main,dupUiPriorPage);
                       Directory.Delete(dupUiRoot,true);
