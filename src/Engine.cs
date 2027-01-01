@@ -598,6 +598,9 @@ namespace Kemas
                 if (t.Files != null)
                 {
                     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    // OldLogs discovery is advisory: enforce the same seven-day
+                    // policy on the verified native write time, not cached FileInfo.
+                    var logCutoff = t.Key == "logs" ? DateTime.Now.AddDays(-7).ToUniversalTime().ToFileTimeUtc() : 0L;
                     foreach (var f in t.Files())
                     {
                         if (Cancel) break;
@@ -607,6 +610,7 @@ namespace Kemas
                             if (snapshot != null) locked++;
                             continue;
                         }
+                        if (t.Key == "logs" && verified.Written >= logCutoff) continue;
                         if (!seen.Add(verified.Path)) continue;
                         directBytes += verified.Bytes;
                         total += verified.Bytes;
