@@ -747,6 +747,100 @@ class T {
     } finally {
       if(Directory.Exists(redirectedProfile) && (File.GetAttributes(redirectedProfile)&FileAttributes.ReparsePoint)!=0) Directory.Delete(redirectedProfile,false);
     }
+    // Recovery folder name is reserved even if the durable marker is missing
+    // or damaged. Ordinary cleanup must never adopt it or inspect its payloads.
+    var protectProfile=Path.Combine(root,"recovery-protection-profile");
+    var protectVault=Path.Combine(protectProfile,".KEMAS-Recovery");
+    Directory.CreateDirectory(protectVault);
+    var protectPayload=Path.Combine(protectVault,"payload.bin");
+    var protectNormal=Path.Combine(protectProfile,"normal.bin");
+    var protectCopy=Path.Combine(protectProfile,"copy.bin");
+    File.WriteAllBytes(protectPayload,sameBytes); File.WriteAllBytes(protectNormal,sameBytes);
+    File.WriteAllBytes(protectCopy,sameBytes);
+    var protectedDupes=FileOps.FindDuplicateRows(new[]{new FileInfo(protectPayload),new FileInfo(protectNormal),new FileInfo(protectCopy)},()=>false,(en,ms)=>en);
+    Check(protectedDupes.Count==2 && protectedDupes.All(row=>!StringComparer.OrdinalIgnoreCase.Equals((string)row.Tag,protectPayload)),
+      "S01 Duplicate Finder excludes reserved recovery bytes but retains ordinary duplicate pair");
+    int protectRecycleCalls=0;
+    Check(!FileOps.RecycleWithShell(new[]{protectNormal,protectPayload},paths=>{protectRecycleCalls++;return true;}) &&
+      !FileOps.RecycleWithShell(new[]{protectProfile},paths=>{protectRecycleCalls++;return true;}) &&
+      protectRecycleCalls==0,
+      "S01 ordinary recycle rejects recovery path and containing profile before shell boundary");
+    Check(FileOps.RecycleWithShell(new[]{protectNormal},paths=>{protectRecycleCalls++;return true;}) &&
+      protectRecycleCalls==1,"S01 ordinary sibling recycle boundary remains available");
+    var protectAlias=Path.Combine(root,"recovery-alias");
+    try {
+      using(var proc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+        "/d /c mklink /J \""+protectAlias+"\" \""+protectVault+"\"") {UseShellExecute=false,CreateNoWindow=true})) {
+        proc.WaitForExit(); Check(proc.ExitCode==0 && Directory.Exists(protectAlias) &&
+          (File.GetAttributes(protectAlias)&FileAttributes.ReparsePoint)!=0,"S01 recovery alias fixture created");
+      }
+      int aliasRecycleCalls=0;
+      Check(!FileOps.RecycleWithShell(new[]{Path.Combine(protectAlias,"payload.bin")},paths=>{aliasRecycleCalls++;return true;}) &&
+        aliasRecycleCalls==0 && File.Exists(protectPayload),"S01 ordinary recycle rejects alias resolved into reserved recovery folder");
+    } finally {
+      if(Directory.Exists(protectAlias) && (File.GetAttributes(protectAlias)&FileAttributes.ReparsePoint)!=0) Directory.Delete(protectAlias,false);
+    }
+    var protectCache=Path.Combine(protectVault,"App","Cache"); Directory.CreateDirectory(protectCache);
+    var protectCacheFile=Path.Combine(protectCache,"bytes.bin"); File.WriteAllText(protectCacheFile,"keep");
+    Check(FileOps.CreateCacheRow(protectCache,new[]{protectProfile})==null &&
+      FileOps.DirSize(protectCache)==0 && File.Exists(protectCacheFile),
+      "S01 cache measurement cannot adopt a folder inside reserved recovery storage");
+    var protectNestedRoot=Path.Combine(root,"recovery-empty-parent"); Directory.CreateDirectory(protectNestedRoot);
+    var protectNested=Path.Combine(protectNestedRoot,"outer",".KEMAS-Recovery");
+    Directory.CreateDirectory(protectNested);
+    var protectEmptyOrdinary=Path.Combine(protectNestedRoot,"ordinary"); Directory.CreateDirectory(protectEmptyOrdinary);
+    var protectedEmpties=FileOps.FindEmptyFolderRows(protectNestedRoot,()=>false);
+    Check(protectedEmpties.Count==1 && StringComparer.OrdinalIgnoreCase.Equals((string)protectedEmpties[0].Tag,protectEmptyOrdinary),
+      "S01 empty scanner cannot treat reserved nested recovery folder or parent as empty target");
+    var protectCleanerRoot=Path.Combine(root,"recovery-cleaner-profile");
+    var protectCleanerVault=Path.Combine(protectCleanerRoot,".KEMAS-Recovery");
+    Directory.CreateDirectory(protectCleanerVault);
+    var protectCleanerPayload=Path.Combine(protectCleanerVault,"payload.bin");
+    var protectCleanerNormal=Path.Combine(protectCleanerRoot,"ordinary.tmp");
+    File.WriteAllText(protectCleanerPayload,"synthetic"); File.WriteAllText(protectCleanerNormal,"norm");
+    var protectCleaner=new Cleaner();
+    var protectCleanerTarget=new CleanTarget{Key="fixture",Folders=()=>new[]{protectCleanerRoot}};
+    Check(protectCleaner.TreeSize(protectCleanerRoot)==4 && protectCleaner.Measure(protectCleanerTarget)==4,
+      "S01 folder measurement excludes protected recovery bytes but counts ordinary sibling");
+    var protectCleanerResult=protectCleaner.Clean(protectCleanerTarget);
+    Check(protectCleanerResult.Freed==4 && !File.Exists(protectCleanerNormal) &&
+      File.Exists(protectCleanerPayload) && File.ReadAllText(protectCleanerPayload)=="synthetic",
+      "S01 automatic folder cleanup never deletes reserved recovery payload");
+    var protectDirectRoot=Path.Combine(root,"recovery-direct-profile",".KEMAS-Recovery");
+    Directory.CreateDirectory(protectDirectRoot);
+    var protectDirectFile=Path.Combine(protectDirectRoot,"payload.bin"); File.WriteAllText(protectDirectFile,"direct");
+    var protectDirectTarget=new CleanTarget{Key="fixture",Files=()=>new[]{new FileInfo(protectDirectFile)}};
+    Check(new Cleaner().Measure(protectDirectTarget)==0,"S01 explicit Cleaner provider cannot measure reserved recovery payload");
+    var protectDirectResult=new Cleaner().Clean(protectDirectTarget);
+    Check(protectDirectResult.Freed==0 && File.Exists(protectDirectFile) && File.ReadAllText(protectDirectFile)=="direct",
+      "S01 explicit Cleaner provider cannot delete reserved recovery payload");
+    var protectOrgRoot=Path.Combine(root,"recovery-organizer-profile");
+    var protectOrgVault=Path.Combine(protectOrgRoot,".KEMAS-Recovery"); Directory.CreateDirectory(protectOrgVault);
+    var protectOrgPayload=Path.Combine(protectOrgVault,"payload.jpg"); File.WriteAllText(protectOrgPayload,"image");
+    File.SetLastWriteTime(protectOrgPayload,DateTime.Now.AddDays(-4));
+    var protectOrgNormal=Path.Combine(protectOrgRoot,"outside.jpg"); File.WriteAllText(protectOrgNormal,"outside");
+    File.SetLastWriteTime(protectOrgNormal,DateTime.Now.AddDays(-4));
+    var protectOrgPlan=Organizer.Plan(new[]{new OrgFolder("Recovery",protectOrgVault,true,false),
+      new OrgFolder("Ordinary",protectOrgRoot,true,false)},rules,"Others",0);
+    Check(protectOrgPlan.Count==1 && protectOrgPlan[0].Source==protectOrgNormal,
+      "S01 organizer preview excludes reserved recovery source while ordinary sibling remains");
+    var protectOrgOut=Path.Combine(protectOrgRoot,"output");
+    var protectOrgResult=Organizer.Run(new List<PlanItem>{
+      new PlanItem{Source=protectOrgPayload,DestDir=protectOrgOut,File="payload.jpg"},
+      new PlanItem{Source=protectOrgNormal,DestDir=protectOrgVault,File="outside.jpg"}},()=>false,null);
+    Check(protectOrgResult.Moved==0 && protectOrgResult.Skipped.Count==2 && File.Exists(protectOrgPayload) &&
+      File.Exists(protectOrgNormal) && !File.Exists(Path.Combine(protectOrgVault,"outside.jpg")),
+      "S01 organizer execution refuses recovery vault as source or destination");
+    var protectUndoRoot=Path.Combine(root,"recovery-undo-profile");
+    var protectUndoVault=Path.Combine(protectUndoRoot,".KEMAS-Recovery"); Directory.CreateDirectory(protectUndoVault);
+    var protectUndoPayload=Path.Combine(protectUndoVault,"record.bin"); File.WriteAllText(protectUndoPayload,"keep");
+    var protectUndoOriginal=Path.Combine(protectUndoRoot,"outside.bin");
+    var protectUndoJournal=Path.Combine(root,"synthetic-protected-undo.tsv");
+    File.WriteAllText(protectUndoJournal,protectUndoOriginal+"\t"+protectUndoPayload+"\n");
+    var protectUndoResult=Organizer.Undo(protectUndoJournal,null);
+    Check(protectUndoResult.Moved==0 && protectUndoResult.Skipped.Count==1 &&
+      File.Exists(protectUndoPayload) && !File.Exists(protectUndoOriginal) && File.Exists(protectUndoJournal),
+      "S01 organizer undo does not consume quarantine payload or recovery record");
     // S01 RED: scan and pre-recycle both call the same empty-tree predicate.
     // Untrusted/unvisited descendants must not be treated as verified empty.
     var emptySafetyRoot=Path.Combine(root,"empty-safety");
