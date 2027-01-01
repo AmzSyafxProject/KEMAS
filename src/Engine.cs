@@ -769,6 +769,13 @@ namespace Kemas
             catch { return false; }
         }
 
+        static string GuardReason(CleanTarget t)
+        {
+            if (t.Guard == null) return null;
+            try { return t.Guard(); }
+            catch { return "note_guard_failed"; }
+        }
+
         public CleanResult Clean(CleanTarget t)
         {
             var r = new CleanResult { Key = t.Key, State = ItemState.Done };
@@ -777,11 +784,9 @@ namespace Kemas
             if (Cancel) { r.State = ItemState.Skipped; return r; }
             locked = 0; scheduled = 0; toolCancel = Cancel;
             RefreshProtected();
-            if (t.Guard != null)
-            {
-                string why; try { why = t.Guard(); } catch { why = "note_guard_failed"; }
-                if (why != null) { r.State = ItemState.Skipped; r.Notes.Add(why); return r; }
-            }
+            string why = GuardReason(t);
+            if (why != null) { r.State = ItemState.Skipped; r.Notes.Add(why); return r; }
+            if (Cancel) { r.State = ItemState.Skipped; return r; }
             var directSnapshot = new List<FileOps.CacheItem>();
             var folderSnapshot = new List<FolderAction>();
             long directBefore, folderBefore, directRemoved = 0, folderRemoved = 0;
@@ -799,6 +804,11 @@ namespace Kemas
                 return r;
             }
             long driveBefore = t.MeasureByDrive ? FreeSpace() : 0;
+            // Capture can take time. Recheck the safety state immediately
+            // before any target preparation or destructive action.
+            why = GuardReason(t);
+            if (why != null) { r.State = ItemState.Skipped; r.Notes.Add(why); return r; }
+            if (Cancel) { r.State = ItemState.Skipped; return r; }
             bool isTemp = t.Key == "usertemp" || t.Key == "wintemp";
             bool started = false;
             try
