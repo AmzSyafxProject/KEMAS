@@ -984,6 +984,35 @@ namespace Kemas
             catch { } // Unavailable or incomplete: never expose actionable rows.
             return result;
         }
+        // The scanned candidate and retained file must both belong to the
+        // same explicit ordinary profile, never an app-data/reserved scope.
+        static bool DuplicateProfilePathAllowed(string profile, string path)
+        {
+            if (!QuarantineOrdinaryPath(path) || RecoveryNameInPath(path)) return false;
+            var full = Path.GetFullPath(path);
+            if (!full.StartsWith(profile + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
+            var first = full.Substring(profile.Length + 1).Split(Path.DirectorySeparatorChar)[0];
+            return first.Length > 0 && !StringComparer.OrdinalIgnoreCase.Equals(first, "AppData") &&
+                !first.StartsWith(".", StringComparison.Ordinal) && !RecoveryPathProtected(full);
+        }
+        internal static bool TryMoveUserDuplicate(string profileRoot, ModRow row, Guid recordId)
+        {
+            if (row == null || !row.CanSelect || !row.Sel || row.Num <= 0 ||
+                string.IsNullOrEmpty(row.DuplicateDigest) || recordId == Guid.Empty) return false;
+            try
+            {
+                if (!QuarantineOrdinaryPath(profileRoot)) return false;
+                var profile = NormalizeEmptyPath(profileRoot);
+                if (profile == null || RecoveryNameInPath(profile) || RecoveryPathProtected(profile) ||
+                    !DuplicateProfilePathAllowed(profile, row.Tag as string) ||
+                    !DuplicateProfilePathAllowed(profile, row.DuplicateRetainedPath)) return false;
+                // An explicit valid request alone may create the marked vault.
+                // The primitive independently pins both parent chains and
+                // verifies file identities, exact content and same volume.
+                return WithUserRecoveryVault(profile, true, vault => TryQuarantineDuplicate(row, vault, recordId));
+            }
+            catch { return false; }
+        }
         internal static bool TryRestoreUserQuarantine(string profileRoot, Guid recordId)
         {
             try
@@ -1152,7 +1181,8 @@ namespace Kemas
                 foreach (var s in subs)
                 {
                     if ((s.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0 || RecoveryNameInPath(s.FullName)) continue;
-                    if (d == root && (s.Name == "AppData" || s.Name.StartsWith("."))) continue;
+                    if (StringComparer.OrdinalIgnoreCase.Equals(d, root) &&
+                        (StringComparer.OrdinalIgnoreCase.Equals(s.Name, "AppData") || s.Name.StartsWith(".", StringComparison.Ordinal))) continue;
                     stack.Push(s.FullName);
                 }
             }
@@ -2361,7 +2391,7 @@ namespace Kemas
         }
 
         // shared: a scan that fills a checkable table, with a Recycle Bin action
-        void FileTable(string id, string sub, string scanText, string[] cols, Func<Func<bool>, List<ModRow>> scan, string actText, string confirmText, Func<List<ModRow>, int> act, bool selectAllDefault = false, Func<Button> extraAction = null)
+        void FileTable(string id, string sub, string scanText, string[] cols, Func<Func<bool>, List<ModRow>> scan, string actText, string confirmText, Func<List<ModRow>, int> act, bool selectAllDefault = false, Func<Button> extraAction = null, bool recoveryMove = false)
         {
             DataGrid dg = null; TextBlock foot = null;
             Action doScan = null;
@@ -2371,20 +2401,35 @@ namespace Kemas
                 var sel = ((List<ModRow>)dg.ItemsSource).Where(r => r.CanSelect && r.Sel).ToList();
                 if (sel.Count == 0) { Toast(Tx("Tick the items first.", "Tandakan item dahulu."), "E7BA"); return; }
                 long sz = sel.Sum(r => r.Num);
-                Ask(actText + "?", string.Format(confirmText, sel.Count, Fmt.Size(sz)), actText, "E74D", true, () =>
+                int actionGen = modGen[id];
+                Ask(actText + "?", string.Format(confirmText, sel.Count, Fmt.Size(sz)), actText, recoveryMove ? "E777" : "E74D", !recoveryMove, () =>
                 {
                     int done = 0;
                     Run(() => { done = act(sel); }, () =>
                     {
-                        Toast(string.Format(Tx("{0} of {1} done.", "{0} daripada {1} selesai."), done, sel.Count), "E73E");
-                        History.Add("clean", ModTitle(id), string.Format(Tx("{0} items, {1}", "{0} item, {1}"), done, Fmt.Size(sz)), string.Join("\n", sel.Take(40).Select(r => r.C0 + "  " + Fmt.Size(r.Num))));
-                        RefreshHistory();
-                        doScan();
+                        if (recoveryMove)
+                        {
+                            // The durable recovery journal records actual moves.
+                            // Quarantine uses storage; never log it as cleanup.
+                            Toast(string.Format(Tx("{0} of {1} moves verified; {2} not confirmed. Check Recovery. No disk space freed.",
+                                "{0} daripada {1} pemindahan disahkan; {2} belum disahkan. Semak Pemulihan. Tiada ruang cakera dibebaskan."),
+                                done, sel.Count, sel.Count - done), done == sel.Count ? "E73E" : "E7BA");
+                            int currentGen;
+                            if (currentPage == "Page" + id && modGen.TryGetValue(id, out currentGen) && currentGen == actionGen) doScan();
+                        }
+                        else
+                        {
+                            Toast(string.Format(Tx("{0} of {1} done.", "{0} daripada {1} selesai."), done, sel.Count), "E73E");
+                            History.Add("clean", ModTitle(id), string.Format(Tx("{0} items, {1}", "{0} item, {1}"), done, Fmt.Size(sz)), string.Join("\n", sel.Take(40).Select(r => r.C0 + "  " + Fmt.Size(r.Num))));
+                            RefreshHistory();
+                            doScan();
+                        }
                     });
                 });
             };
             doScan = () =>
             {
+                if (recoveryMove) dg = null; // no action on a stale scan while refreshing
                 var scanButton = Btn(Tx("Scan", "Imbas"), false, () => doScan());
                 var buttons = new List<Button> { scanButton };
                 if (act != null) buttons.Add(Btn(actText, true, doAct));
@@ -2438,15 +2483,26 @@ namespace Kemas
         {
             ModDupesAt(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
         }
-        // Explicit root for synthetic Desktop/Store page verification. Until
-        // the profile-bound move action is verified, duplicate scan is read-only.
+        // Explicit root for synthetic Desktop/Store page verification.
         internal void ModDupesAt(string root)
         {
-            FileTable("Dupes", Tx("Scan only: identical files with the oldest copy marked as protected. Moving duplicates is paused while recovery is verified.", "Imbas sahaja: fail serupa dengan salinan tertua ditanda sebagai dilindungi. Pemindahan pendua dijeda sementara pemulihan disahkan."),
+            FileTable("Dupes", Tx("Identical files: the oldest copy is protected. Select duplicates to move to KEMAS recovery; files stay on disk until restored.", "Fail serupa: salinan tertua dilindungi. Pilih pendua untuk dipindahkan ke pemulihan KEMAS; fail kekal pada cakera sehingga dipulihkan."),
                 Tx("Comparing files...", "Membandingkan fail..."),
                 new[] { Tx("Name", "Nama") + "|3", Tx("Folder", "Folder") + "|4", Tx("Size", "Saiz"), Tx("Group", "Kumpulan"), "!" + Tx("Copy", "Salinan") },
                 cancel => FileOps.FindDuplicateRows(FileOps.UserFilesAt(root, cancel), cancel, Tx),
-                null, null, null, false, () => Btn(Tx("Recovery", "Pemulihan"), false, () => ModDupesRecoveryAt(root)));
+                Tx("Move to recovery", "Pindah ke pemulihan"),
+                Tx("Move {0} selected duplicate files ({1} estimated) to KEMAS recovery? The oldest copy stays protected. Files stay on disk and can be restored. No disk space is freed.",
+                    "Pindahkan {0} fail pendua terpilih (anggaran {1}) ke pemulihan KEMAS? Salinan tertua kekal dilindungi. Fail kekal pada cakera dan boleh dipulihkan. Tiada ruang cakera dibebaskan."),
+                sel =>
+                {
+                    int moved = 0;
+                    foreach (var row in sel)
+                    {
+                        if (cancelFlag) break;
+                        if (FileOps.TryMoveUserDuplicate(root, row, Guid.NewGuid())) moved++;
+                    }
+                    return moved;
+                }, false, () => Btn(Tx("Recovery", "Pemulihan"), false, () => ModDupesRecoveryAt(root)), true);
         }
         string DuplicateRecoveryStatus(FileOps.QuarantineState state)
         {
