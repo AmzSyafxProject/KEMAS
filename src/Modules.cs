@@ -674,6 +674,174 @@ namespace Kemas
             }
             catch { return false; }
         }
+        internal enum QuarantineState
+        {
+            Recoverable, OriginalOccupied, AtOriginal, OriginalParentUnavailable,
+            PayloadConflict, InvalidJournal, MissingOrUnknown, OrphanPayload
+        }
+        internal sealed class QuarantineRecord
+        {
+            public Guid Id { get; set; }
+            public QuarantineState State { get; set; }
+            public string OriginalPath { get; set; }
+            public long Length { get; set; }
+        }
+        internal sealed class QuarantineInspection
+        {
+            public bool Complete { get; set; }
+            public int UnrecognizedEntries { get; set; }
+            public List<QuarantineRecord> Records { get; set; } = new List<QuarantineRecord>();
+        }
+        enum QuarantineProbe { Missing, Match, Other }
+        // A status is an observation, never permission to act. Restore
+        // independently rechecks all data; access or identity uncertainty is
+        // never treated as absence. No writes occur in this scan.
+        static QuarantineProbe ProbeQuarantineFile(string path, DuplicateQuarantineIntent intent,
+            bool payload, Func<bool> cancelled)
+        {
+            try
+            {
+                if (cancelled()) return QuarantineProbe.Other;
+                var attrs = File.GetAttributes(path);
+                if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.System)) != 0)
+                    return QuarantineProbe.Other;
+                using (var handle = CreateFileW(path, 0x80000080u, 1u, IntPtr.Zero, 3u, 0x00200000u, IntPtr.Zero))
+                {
+                    CacheItem item; CacheHandleInfo info;
+                    if (!ReadCacheHandle(handle, path, out item, out info) || item.Directory ||
+                        item.Bytes != intent.Length || !SameDuplicateIdentity(item.Id, QuarantinePayloadIdentity(intent)) ||
+                        (payload && (info.Links != 1 || (info.Attributes & (uint)FileAttributes.ReadOnly) != 0))) return QuarantineProbe.Other;
+                    using (var stream = new FileStream(handle, FileAccess.Read, 64 * 1024, false))
+                    using (var sha = SHA256.Create())
+                    {
+                        var bytes = new byte[64 * 1024]; long length = 0;
+                        while (!cancelled())
+                        {
+                            int count = stream.Read(bytes, 0, bytes.Length);
+                            if (count == 0)
+                            {
+                                sha.TransformFinalBlock(new byte[0], 0, 0);
+                                return length == intent.Length && !cancelled() &&
+                                    StringComparer.Ordinal.Equals(Convert.ToBase64String(sha.Hash), intent.Digest)
+                                    ? QuarantineProbe.Match : QuarantineProbe.Other;
+                            }
+                            length += count;
+                            if (length > intent.Length) return QuarantineProbe.Other;
+                            sha.TransformBlock(bytes, 0, count, bytes, 0);
+                        }
+                        return QuarantineProbe.Other;
+                    }
+                }
+            }
+            catch (FileNotFoundException) { return QuarantineProbe.Missing; }
+            catch (DirectoryNotFoundException) { return QuarantineProbe.Missing; }
+            catch { return QuarantineProbe.Other; }
+        }
+        static QuarantineRecord InspectQuarantineRecord(string vault, string scope, Guid id,
+            DuplicateFileIdentity vaultId, Func<bool> cancelled)
+        {
+            var record = new QuarantineRecord { Id = id, State = QuarantineState.InvalidJournal };
+            try
+            {
+                bool valid = WithStoredQuarantineIntent(vault, id, intent =>
+                {
+                    var original = Path.GetFullPath(intent.OriginalPath);
+                    if (!QuarantineOrdinaryPath(original) ||
+                        !StringComparer.OrdinalIgnoreCase.Equals(original, intent.OriginalPath) ||
+                        !original.StartsWith(scope + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                        original.StartsWith(vault + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                        vaultId.VolumeSerial != intent.VolumeSerial) return false;
+                    record.OriginalPath = original; record.Length = intent.Length;
+                    var payload = ProbeQuarantineFile(Path.Combine(vault, id.ToString("N") + ".bin"), intent, true, cancelled);
+                    if (payload == QuarantineProbe.Other)
+                    {
+                        record.State = QuarantineState.PayloadConflict;
+                        return true;
+                    }
+                    QuarantineProbe originalProbe = QuarantineProbe.Other;
+                    bool parentVerified = WithPlainDirectory(Path.GetDirectoryName(original), QuarantineParentIdentity(intent), parentId =>
+                    {
+                        originalProbe = ProbeQuarantineFile(original, intent, false, cancelled);
+                        return true;
+                    });
+                    if (!parentVerified)
+                        record.State = payload == QuarantineProbe.Match ? QuarantineState.OriginalParentUnavailable : QuarantineState.MissingOrUnknown;
+                    else if (payload == QuarantineProbe.Match)
+                        record.State = originalProbe == QuarantineProbe.Missing ? QuarantineState.Recoverable : QuarantineState.OriginalOccupied;
+                    else
+                        record.State = originalProbe == QuarantineProbe.Match ? QuarantineState.AtOriginal : QuarantineState.MissingOrUnknown;
+                    return true;
+                });
+                if (!valid)
+                {
+                    record.State = QuarantineState.InvalidJournal;
+                    record.OriginalPath = null; record.Length = 0;
+                }
+            }
+            catch
+            {
+                record.State = QuarantineState.InvalidJournal;
+                record.OriginalPath = null; record.Length = 0;
+            }
+            return record;
+        }
+        // Bounded top-level inventory of journal/payload IDs. An incomplete
+        // or cancelled scan returns no actionable records, not a false empty
+        // successful result. Unrecognized entries are counted, never removed.
+        internal static QuarantineInspection InspectQuarantine(string vault, string originalScope, Func<bool> cancelled, int maxEntries)
+        {
+            var result = new QuarantineInspection();
+            cancelled = cancelled ?? (() => false);
+            try
+            {
+                if (!QuarantineOrdinaryPath(vault) || !QuarantineOrdinaryPath(originalScope) ||
+                    maxEntries <= 0 || cancelled()) return result;
+                vault = NormalizeEmptyPath(vault); originalScope = NormalizeEmptyPath(originalScope);
+                if (vault == null || originalScope == null || !QuarantineOrdinaryPath(vault) ||
+                    !QuarantineOrdinaryPath(originalScope)) return result;
+                var records = new List<QuarantineRecord>();
+                int unrecognized = 0;
+                bool complete = WithPlainDirectory(originalScope, null, scopeId =>
+                    WithPlainDirectory(vault, null, vaultId =>
+                    {
+                        var journals = new HashSet<Guid>(); var payloads = new HashSet<Guid>();
+                        int examined = 0;
+                        foreach (var entry in Directory.EnumerateFileSystemEntries(vault))
+                        {
+                            if (cancelled() || ++examined > maxEntries) return false;
+                            var name = Path.GetFileName(entry);
+                            var ext = Path.GetExtension(name);
+                            Guid id;
+                            if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(name), "N", out id) || id == Guid.Empty)
+                            {
+                                unrecognized++;
+                                continue;
+                            }
+                            if (StringComparer.OrdinalIgnoreCase.Equals(ext, ".json"))
+                            { if (!journals.Add(id)) return false; }
+                            else if (StringComparer.OrdinalIgnoreCase.Equals(ext, ".bin"))
+                            { if (!payloads.Add(id)) return false; }
+                            else unrecognized++;
+                        }
+                        foreach (var id in journals.Union(payloads).OrderBy(x => x))
+                        {
+                            if (cancelled()) return false;
+                            records.Add(journals.Contains(id)
+                                ? InspectQuarantineRecord(vault, originalScope, id, vaultId, cancelled)
+                                : new QuarantineRecord { Id = id, State = QuarantineState.OrphanPayload });
+                        }
+                        return !cancelled();
+                    }));
+                if (complete && !cancelled())
+                {
+                    result.Records = records;
+                    result.UnrecognizedEntries = unrecognized;
+                    result.Complete = true;
+                }
+            }
+            catch { } // Keep incomplete result with no records.
+            return result;
+        }
         // Scan seam: explicit input allows isolated fixtures without walking personal files.
         public static List<ModRow> FindDuplicateRows(IEnumerable<FileInfo> files, Func<bool> cancel, Func<string, string, string> translate)
         {
