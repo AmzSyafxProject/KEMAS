@@ -1327,7 +1327,7 @@ class T {
       var guardResult=new Cleaner().Clean(guardTarget);
       if(guardCase=="clear")
         Check(guardResult.State==ItemState.Done && guardResult.Freed==4 && !File.Exists(guardFile) &&
-          guardQueries==3 && guardProviders==2 && guardBefore==1 && guardCustom==1 && guardAfter==1,
+          guardQueries==6 && guardProviders==2 && guardBefore==1 && guardCustom==1 && guardAfter==1,
           "K-04 clear update safety guard permits ordinary fixture control");
       else
         Check(guardResult.State==ItemState.Skipped && guardResult.Freed==0 &&
@@ -1335,6 +1335,35 @@ class T {
           guardProviders==0 && guardBefore==0 && guardCustom==0 && guardAfter==0 &&
           File.Exists(guardFile) && File.ReadAllText(guardFile)=="keep",
           "K-04 safety guard prevents all actions: "+guardCase);
+    }
+    // K-04 update/safety state may change while a real snapshot is measured.
+    foreach(var guardLateCase in new[]{"pending","registry-error","guard-error","cancel"})
+    {
+      var guardLateRoot=Path.Combine(root,"cleaner-guard-late-"+guardLateCase);
+      Directory.CreateDirectory(guardLateRoot);
+      var guardLateFile=Path.Combine(guardLateRoot,"keep.bin");
+      File.WriteAllText(guardLateFile,"keep");
+      var guardLateCleaner=new Cleaner();
+      int guardLateChecks=0,guardLateProviders=0,guardLateBefore=0,guardLateCustom=0,guardLateAfter=0;
+      var guardLateTarget=new CleanTarget {Key="fixture",
+        Guard=()=> {
+          guardLateChecks++;
+          if(guardLateChecks==1) return null;
+          if(guardLateCase=="guard-error") throw new IOException("fixture guard failure after capture");
+          if(guardLateCase=="cancel"){ guardLateCleaner.Cancel=true; return null; }
+          return Cleaner.UpdatePendingGuardAt(key=> {
+            if(guardLateCase=="registry-error") throw new UnauthorizedAccessException();
+            return key.EndsWith(@"Services\Pending",StringComparison.Ordinal);
+          });
+        },
+        Folders=()=> { guardLateProviders++; return new[]{guardLateRoot}; },
+        Before=()=>guardLateBefore++,Custom=()=>guardLateCustom++,After=()=>guardLateAfter++};
+      var guardLateResult=guardLateCleaner.Clean(guardLateTarget);
+      Check(guardLateResult.State==ItemState.Skipped && guardLateResult.Freed==0 &&
+        (guardLateCase=="cancel" || guardLateResult.Notes.Contains(guardLateCase=="pending"?"note_wu_pending":"note_guard_failed")) &&
+        guardLateChecks==2 && guardLateProviders==1 && guardLateBefore==0 && guardLateCustom==0 && guardLateAfter==0 &&
+        File.Exists(guardLateFile) && File.ReadAllText(guardLateFile)=="keep",
+        "K-04 guard rechecked after capture before any action: "+guardLateCase);
     }
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
