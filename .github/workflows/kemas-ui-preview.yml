@@ -67,6 +67,61 @@ jobs:
                     app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                     var cases = store ? new[] { "Dash:1200", "Clean:1200", "Startup:1200", "WinHealth:1200", "Restore:1200" } : new[] { "Dash:1200", "Dash:900", "Clean:1200" };
                     var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                    // S02: actual WPF invocation boundary, always with synthetic work.
+                    var runMaintenance=typeof(MainWin).GetMethod("RunMaintenance",flags,null,
+                        new[]{typeof(Action),typeof(Action),typeof(Action),typeof(Action<Exception>)},null);
+                    if (runMaintenance==null) throw new InvalidOperationException("S02 interactive maintenance boundary missing.");
+                    var busyField=typeof(MainWin).GetField("busy",flags);
+                    var cleanerField=typeof(MainWin).GetField("activeCleaner",flags);
+                    var overlay=(Grid)w.FindName("Overlay");
+                    var previousOverlay=overlay.Visibility;
+                    var previousCleaner=cleanerField.GetValue(main);
+                    var previousCount=Settings.Current.CleanCount;
+                    int prepareCalls=0, workerCalls=0, doneCalls=0, failureCalls=0;
+                    Action prepare=()=>prepareCalls++;
+                    Action worker=()=>System.Threading.Interlocked.Increment(ref workerCalls);
+                    Action done=()=>doneCalls++;
+                    Action<Exception> failed=ex=>failureCalls++;
+                    Func<Action,Action,Action,Action<Exception>,bool> start=(p,x,d,f)=>
+                      (bool)runMaintenance.Invoke(main,new object[]{p,x,d,f});
+                    using (var held=MaintenanceGate.TryAcquire()) {
+                      if (held==null) throw new InvalidOperationException("S02 fixture could not acquire shared SID lease.");
+                      if (start(prepare,worker,done,failed) || prepareCalls!=0 || workerCalls!=0 ||
+                          doneCalls!=0 || failureCalls!=0 || (bool)busyField.GetValue(main))
+                        throw new InvalidOperationException("S02 interactive refusal changed state or ran worker.");
+                      // Actual manual/tray common cleaner entry, zero targets, no trim.
+                      // If incorrectly accepted, it cannot touch any user's files.
+                      typeof(MainWin).GetMethod("StartClean",flags).Invoke(main,
+                        new object[]{new System.Collections.Generic.List<CleanTarget>(),false});
+                      if ((bool)busyField.GetValue(main) || overlay.Visibility!=previousOverlay ||
+                          !object.ReferenceEquals(previousCleaner,cleanerField.GetValue(main)) ||
+                          Settings.Current.CleanCount!=previousCount)
+                        throw new InvalidOperationException("S02 manual cleaner entered busy/overlay/history while blocked.");
+                    }
+                    Console.WriteLine("PASS S02 actual manual/tray common entry refuses maintenance without busy or overlay changes.");
+                    Action drain=()=>{
+                      var until=DateTime.UtcNow.AddSeconds(15);
+                      while ((bool)busyField.GetValue(main) && DateTime.UtcNow<until) {
+                        w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
+                        System.Threading.Thread.Sleep(5);
+                      }
+                      if ((bool)busyField.GetValue(main)) throw new InvalidOperationException("S02 foreground operation stuck busy.");
+                    };
+                    int workerGate=-1, completionGate=-1;
+                    if (!start(prepare,()=>{worker();workerGate=AutoClean.Run(()=>17);},
+                        ()=>{done();completionGate=AutoClean.Run(()=>17);},failed))
+                      throw new InvalidOperationException("S02 free foreground operation refused.");
+                    drain();
+                    if (prepareCalls!=1 || workerCalls!=1 || doneCalls!=1 || failureCalls!=0 ||
+                        workerGate!=2 || completionGate!=2 || AutoClean.Run(()=>17)!=17)
+                      throw new InvalidOperationException("S02 shared lease not held through worker and completion or not released.");
+                    Console.WriteLine("PASS S02 foreground lease held through worker and completion, released after success.");
+                    if (!start(prepare,()=>{throw new InvalidOperationException("synthetic failure");},done,failed))
+                      throw new InvalidOperationException("S02 error fixture refused.");
+                    drain();
+                    if (prepareCalls!=2 || doneCalls!=1 || failureCalls!=1 || AutoClean.Run(()=>17)!=17)
+                      throw new InvalidOperationException("S02 failed foreground operation called success or leaked lease.");
+                    Console.WriteLine("PASS S02 foreground exception skips success callback and releases lease.");
                     // Exercise the actual shared checkbox template without starting a personal-file scan.
                     var grid = (DataGrid)typeof(MainWin).GetMethod("Table", flags).Invoke(main, new object[] { true, new[] { "Fixture" } });
                     var template = ((DataGridTemplateColumn)grid.Columns[0]).CellTemplate;
