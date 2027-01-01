@@ -82,11 +82,11 @@ jobs:
                     Action worker=()=>System.Threading.Interlocked.Increment(ref workerCalls);
                     Action done=()=>doneCalls++;
                     Action<Exception> failed=ex=>failureCalls++;
-                    Func<Action,Action,Action,Action<Exception>,bool> start=(p,x,d,f)=>
+                    Func<Action,Action,Action,Action<Exception>,bool> startMaintenanceFixture=(p,x,d,f)=>
                       (bool)runMaintenance.Invoke(main,new object[]{p,x,d,f});
                     using (var held=MaintenanceGate.TryAcquire()) {
                       if (held==null) throw new InvalidOperationException("S02 fixture could not acquire shared SID lease.");
-                      if (start(prepare,worker,done,failed) || prepareCalls!=0 || workerCalls!=0 ||
+                      if (startMaintenanceFixture(prepare,worker,done,failed) || prepareCalls!=0 || workerCalls!=0 ||
                           doneCalls!=0 || failureCalls!=0 || (bool)busyField.GetValue(main))
                         throw new InvalidOperationException("S02 interactive refusal changed state or ran worker.");
                       // Actual manual/tray common cleaner entry, zero targets, no trim.
@@ -108,7 +108,7 @@ jobs:
                       if ((bool)busyField.GetValue(main)) throw new InvalidOperationException("S02 foreground operation stuck busy.");
                     };
                     int workerGate=-1, completionGate=-1;
-                    if (!start(prepare,()=>{worker();workerGate=AutoClean.Run(()=>17);},
+                    if (!startMaintenanceFixture(prepare,()=>{worker();workerGate=AutoClean.Run(()=>17);},
                         ()=>{done();completionGate=AutoClean.Run(()=>17);},failed))
                       throw new InvalidOperationException("S02 free foreground operation refused.");
                     drain();
@@ -116,7 +116,7 @@ jobs:
                         workerGate!=2 || completionGate!=2 || AutoClean.Run(()=>17)!=17)
                       throw new InvalidOperationException("S02 shared lease not held through worker and completion or not released.");
                     Console.WriteLine("PASS S02 foreground lease held through worker and completion, released after success.");
-                    if (!start(prepare,()=>{throw new InvalidOperationException("synthetic failure");},done,failed))
+                    if (!startMaintenanceFixture(prepare,()=>{throw new InvalidOperationException("synthetic failure");},done,failed))
                       throw new InvalidOperationException("S02 error fixture refused.");
                     drain();
                     if (prepareCalls!=2 || doneCalls!=1 || failureCalls!=1 || AutoClean.Run(()=>17)!=17)
