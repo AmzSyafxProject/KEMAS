@@ -284,11 +284,13 @@ namespace Kemas
             return Existing(list).ToList();
         }
 
-        static IEnumerable<FileInfo> MemoryDumps()
+        static IEnumerable<FileInfo> MemoryDumps() { return MemoryDumpsAt(Win); }
+
+        internal static IEnumerable<FileInfo> MemoryDumpsAt(string windows, int maxEntries = 100000)
         {
             var list = new List<FileInfo>();
-            try { var m = new FileInfo(Path.Combine(Win, "MEMORY.DMP")); if (m.Exists) list.Add(m); } catch { }
-            var lkr = Path.Combine(Win, "LiveKernelReports");
+            try { var m = new FileInfo(Path.Combine(windows, "MEMORY.DMP")); if (m.Exists) list.Add(m); } catch { }
+            var lkr = Path.Combine(windows, "LiveKernelReports");
             try { if (Directory.Exists(lkr)) list.AddRange(new DirectoryInfo(lkr).GetFiles("*.dmp", SearchOption.AllDirectories)); } catch { }
             return list;
         }

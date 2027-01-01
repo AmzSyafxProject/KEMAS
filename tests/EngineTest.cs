@@ -1144,6 +1144,53 @@ class T {
     } finally {
       foreach(var browserAlias in browserRedirected) Directory.Delete(browserAlias,false);
     }
+    // K-04 MemoryDumps provider must not traverse redirected Windows/report roots.
+    var dumpWin=Path.Combine(root,"cleaner-dump-windows");
+    var dumpLkr=Path.Combine(dumpWin,"LiveKernelReports");
+    var dumpNested=Path.Combine(dumpLkr,"nested");
+    Directory.CreateDirectory(dumpNested);
+    var dumpGood=new[]{Path.Combine(dumpWin,"MEMORY.DMP"),Path.Combine(dumpLkr,"one.dmp"),Path.Combine(dumpNested,"two.DMP")};
+    foreach(var dumpGoodFile in dumpGood) File.WriteAllText(dumpGoodFile,"fixture");
+    var dumpIgnored=Path.Combine(dumpNested,"keep.txt");
+    File.WriteAllText(dumpIgnored,"keep");
+    var dumpOutside=Path.Combine(root,"cleaner-dump-outside");
+    Directory.CreateDirectory(dumpOutside);
+    File.WriteAllText(Path.Combine(dumpOutside,"outside.dmp"),"outside");
+    var dumpAlias=Path.Combine(dumpLkr,"Redirected");
+    var dumpWinAlias=Path.Combine(root,"cleaner-dump-windows-alias");
+    var dumpLinks=new List<string>();
+    try {
+      foreach(var dumpPair in new[]{Tuple.Create(dumpAlias,dumpOutside),Tuple.Create(dumpWinAlias,dumpWin)}) {
+        using(var dumpProc=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe",
+          "/d /c mklink /J \""+dumpPair.Item1+"\" \""+dumpPair.Item2+"\"") {UseShellExecute=false,CreateNoWindow=true})) {
+          dumpProc.WaitForExit();
+          bool dumpMade=dumpProc.ExitCode==0 && Directory.Exists(dumpPair.Item1) &&
+            (File.GetAttributes(dumpPair.Item1)&FileAttributes.ReparsePoint)!=0;
+          Check(dumpMade,"K-04 memory dumps junction fixture "+Path.GetFileName(dumpPair.Item1));
+          if(dumpMade) dumpLinks.Add(dumpPair.Item1);
+        }
+      }
+      var dumpFound=Cleaner.MemoryDumpsAt(dumpWin).Select(f=>f.FullName).ToList();
+      Check(dumpGood.All(x=>dumpFound.Contains(x)) && !dumpFound.Contains(dumpIgnored),"K-04 memory dumps ordinary names and nesting retained");
+      Check(!dumpFound.Any(x=>x.StartsWith(dumpAlias+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)),
+        "K-04 memory dumps discovery refuses redirected report subtree");
+      Check(!Cleaner.MemoryDumpsAt(dumpWinAlias).Any(),"K-04 memory dumps discovery refuses redirected Windows ancestor");
+    } finally {
+      foreach(var dumpLink in dumpLinks) Directory.Delete(dumpLink,false);
+    }
+    // Budget must cover examined entries, including non-dump files, and fail closed.
+    var dumpBudgetWin=Path.Combine(root,"cleaner-dump-budget");
+    var dumpBudgetLkr=Path.Combine(dumpBudgetWin,"LiveKernelReports");
+    Directory.CreateDirectory(dumpBudgetLkr);
+    var dumpBudgetA=Path.Combine(dumpBudgetWin,"MEMORY.DMP");
+    var dumpBudgetB=Path.Combine(dumpBudgetLkr,"report.dmp");
+    var dumpBudgetC=Path.Combine(dumpBudgetLkr,"keep.txt");
+    File.WriteAllText(dumpBudgetA,"one"); File.WriteAllText(dumpBudgetB,"two"); File.WriteAllText(dumpBudgetC,"keep");
+    Check(Cleaner.MemoryDumpsAt(dumpBudgetWin,2).Count()==2,"K-04 memory dumps exact examined-entry budget control");
+    var dumpBudgetResult=new Cleaner().Clean(new CleanTarget {Key="fixture",Files=()=>Cleaner.MemoryDumpsAt(dumpBudgetWin,1)});
+    Check(dumpBudgetResult.State==ItemState.Partial && dumpBudgetResult.Freed==0 &&
+      File.Exists(dumpBudgetA) && File.Exists(dumpBudgetB) && File.Exists(dumpBudgetC),
+      "K-04 incomplete memory dumps discovery prevents all direct actions");
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");
