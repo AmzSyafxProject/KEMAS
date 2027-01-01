@@ -804,6 +804,93 @@ class T {
       !File.Exists(Path.Combine(wrappedVault,wrappedId.ToString("N")+".bin")) &&
       File.Exists(Path.Combine(wrappedVault,wrappedId.ToString("N")+".json")),
       "S01 user restore returns verified payload to original path and keeps journal");
+    // Final production move boundary: only an explicitly selected in-profile
+    // candidate and retained copy may authorize creation of the reserved vault.
+    var userMoveMethod=typeof(FileOps).GetMethod("TryMoveUserDuplicate",
+      System.Reflection.BindingFlags.Static|System.Reflection.BindingFlags.NonPublic);
+    Func<string,ModRow,Guid,bool> userMove=(scope,moveRow,id)=>userMoveMethod!=null &&
+      (bool)userMoveMethod.Invoke(null,new object[]{scope,moveRow,id});
+    var userMoveProfile=Path.Combine(root,"user-move-pair"); Directory.CreateDirectory(userMoveProfile);
+    var userMoveKeep=Path.Combine(userMoveProfile,"keep.bin"); File.WriteAllBytes(userMoveKeep,sameBytes);
+    var userMoveCopy=Path.Combine(userMoveProfile,"copy.bin"); File.WriteAllBytes(userMoveCopy,sameBytes);
+    File.SetLastWriteTimeUtc(userMoveKeep,DateTime.UtcNow.AddDays(-2));
+    var userMoveRows=FileOps.FindDuplicateRows(new[]{new FileInfo(userMoveKeep),new FileInfo(userMoveCopy)},()=>false,(en,ms)=>en);
+    var userMoveOriginal=userMoveRows.Single(moveOriginal=>moveOriginal.IsRetainedCopy);
+    var userMoveCandidate=userMoveRows.Single(moveCandidate=>moveCandidate.CanSelect);
+    var userMoveVault=Path.Combine(userMoveProfile,".KEMAS-Recovery");
+    userMoveOriginal.Sel=true;
+    Check(!userMove(userMoveProfile,userMoveOriginal,Guid.NewGuid()) &&
+      !userMove(userMoveProfile,userMoveCandidate,Guid.NewGuid()) && !Directory.Exists(userMoveVault) &&
+      File.Exists(userMoveKeep) && File.Exists(userMoveCopy),
+      "S01 profile move refuses retained and unselected copies without creating vault");
+    userMoveCandidate.Sel=true;
+    Check(!userMove(userMoveProfile,userMoveCandidate,Guid.Empty) && !Directory.Exists(userMoveVault),
+      "S01 invalid recovery id cannot create vault");
+    var userMoveId=Guid.NewGuid();
+    bool userMoveDone=userMove(userMoveProfile,userMoveCandidate,userMoveId);
+    Check(userMoveDone && File.ReadAllBytes(userMoveKeep).SequenceEqual(sameBytes) && !File.Exists(userMoveCopy) &&
+      File.Exists(Path.Combine(userMoveVault,".kemas-vault-v1")) &&
+      File.ReadAllBytes(Path.Combine(userMoveVault,userMoveId.ToString("N")+".bin")).SequenceEqual(sameBytes) &&
+      File.Exists(Path.Combine(userMoveVault,userMoveId.ToString("N")+".json")),
+      "S01 production profile move quarantines selected two-copy candidate and preserves retained original");
+    Check(userMoveDone && userRestore(userMoveProfile,userMoveId) && File.ReadAllBytes(userMoveCopy).SequenceEqual(sameBytes) &&
+      File.ReadAllBytes(userMoveKeep).SequenceEqual(sameBytes),
+      "S01 production profile move is reversibly restored by validated journal");
+    var userMoveThree=Path.Combine(root,"user-move-three"); Directory.CreateDirectory(userMoveThree);
+    var userThreeKeep=Path.Combine(userMoveThree,"keep.bin"); File.WriteAllBytes(userThreeKeep,sameBytes);
+    var userThreeA=Path.Combine(userMoveThree,"a.bin"); File.WriteAllBytes(userThreeA,sameBytes);
+    var userThreeB=Path.Combine(userMoveThree,"b.bin"); File.WriteAllBytes(userThreeB,sameBytes);
+    File.SetLastWriteTimeUtc(userThreeKeep,DateTime.UtcNow.AddDays(-2));
+    var userThreeRows=FileOps.FindDuplicateRows(new[]{new FileInfo(userThreeKeep),new FileInfo(userThreeA),new FileInfo(userThreeB)},()=>false,(en,ms)=>en);
+    int userThreeMoved=0;
+    foreach(var moveThreeRow in userThreeRows) { moveThreeRow.Sel=true; if(userMove(userMoveThree,moveThreeRow,Guid.NewGuid())) userThreeMoved++; }
+    var userThreeInventory=userInspect(userMoveThree,()=>false,100);
+    Check(userThreeMoved==2 && File.Exists(userThreeKeep) && !File.Exists(userThreeA) && !File.Exists(userThreeB) &&
+      File.ReadAllBytes(userThreeKeep).SequenceEqual(sameBytes) && userThreeInventory!=null &&
+      userThreeInventory.Complete && userThreeInventory.Records.Count==2 &&
+      userThreeInventory.Records.All(moveRecord=>moveRecord.State==FileOps.QuarantineState.Recoverable),
+      "S01 production profile move of all requested three-copy rows preserves oldest and journals two recoverable copies");
+    var userScope=Path.Combine(root,"user-move-scope"); Directory.CreateDirectory(userScope);
+    var userScopeSibling=userScope+"-sibling"; Directory.CreateDirectory(userScopeSibling);
+    var userScopeInside=Path.Combine(userScope,"inside.bin"); File.WriteAllBytes(userScopeInside,sameBytes);
+    var userScopeOutside=Path.Combine(userScopeSibling,"outside.bin"); File.WriteAllBytes(userScopeOutside,sameBytes);
+    File.SetLastWriteTimeUtc(userScopeInside,DateTime.UtcNow.AddDays(-3));
+    var userScopeRows=FileOps.FindDuplicateRows(new[]{new FileInfo(userScopeInside),new FileInfo(userScopeOutside)},()=>false,(en,ms)=>en);
+    var userScopeCandidate=userScopeRows.Single(scopeCandidate=>scopeCandidate.CanSelect); userScopeCandidate.Sel=true;
+    Check(!userMove(userScope,userScopeCandidate,Guid.NewGuid()) &&
+      !userMove(userScopeSibling,userScopeCandidate,Guid.NewGuid()) && File.Exists(userScopeInside) && File.Exists(userScopeOutside) &&
+      !Directory.Exists(Path.Combine(userScope,".KEMAS-Recovery")) && !Directory.Exists(Path.Combine(userScopeSibling,".KEMAS-Recovery")),
+      "S01 production move refuses candidate or retained outside exact selected profile before creating vault");
+    var userScopeApp=Path.Combine(userScope,"AppData"); Directory.CreateDirectory(userScopeApp);
+    var userScopeAppFile=Path.Combine(userScopeApp,"keep.bin"); File.WriteAllBytes(userScopeAppFile,sameBytes);
+    File.SetLastWriteTimeUtc(userScopeAppFile,DateTime.UtcNow.AddDays(-5));
+    var userAppRows=FileOps.FindDuplicateRows(new[]{new FileInfo(userScopeInside),new FileInfo(userScopeAppFile)},()=>false,(en,ms)=>en);
+    var userAppCandidate=userAppRows.Single(appCandidate=>appCandidate.CanSelect); userAppCandidate.Sel=true;
+    Check(!userMove(userScope,userAppCandidate,Guid.NewGuid()) && File.Exists(userScopeAppFile) && File.Exists(userScopeInside) &&
+      !Directory.Exists(Path.Combine(userScope,".KEMAS-Recovery")),
+      "S01 production move excludes AppData even with explicit manipulated duplicate snapshot");
+    var userStaleProfile=Path.Combine(root,"user-move-stale"); Directory.CreateDirectory(userStaleProfile);
+    var userStaleKeep=Path.Combine(userStaleProfile,"keep.bin"); File.WriteAllBytes(userStaleKeep,sameBytes);
+    var userStaleCopy=Path.Combine(userStaleProfile,"copy.bin"); File.WriteAllBytes(userStaleCopy,sameBytes);
+    File.SetLastWriteTimeUtc(userStaleKeep,DateTime.UtcNow.AddDays(-2));
+    var userStaleRows=FileOps.FindDuplicateRows(new[]{new FileInfo(userStaleKeep),new FileInfo(userStaleCopy)},()=>false,(en,ms)=>en);
+    var userStaleCandidate=userStaleRows.Single(staleCandidate=>staleCandidate.CanSelect); userStaleCandidate.Sel=true;
+    File.WriteAllBytes(userStaleCopy,differentBytes);
+    Check(!userMove(userStaleProfile,userStaleCandidate,Guid.NewGuid()) &&
+      File.ReadAllBytes(userStaleKeep).SequenceEqual(sameBytes) && File.ReadAllBytes(userStaleCopy).SequenceEqual(differentBytes),
+      "S01 production move refuses equal-size changed content and preserves both files");
+    var userOccupiedProfile=Path.Combine(root,"user-move-occupied"); Directory.CreateDirectory(userOccupiedProfile);
+    var userOccupiedVault=Path.Combine(userOccupiedProfile,".KEMAS-Recovery"); Directory.CreateDirectory(userOccupiedVault);
+    var userOccupiedSentinel=Path.Combine(userOccupiedVault,"sentinel.txt"); File.WriteAllText(userOccupiedSentinel,"keep");
+    var userOccupiedKeep=Path.Combine(userOccupiedProfile,"keep.bin"); File.WriteAllBytes(userOccupiedKeep,sameBytes);
+    var userOccupiedCopy=Path.Combine(userOccupiedProfile,"copy.bin"); File.WriteAllBytes(userOccupiedCopy,sameBytes);
+    File.SetLastWriteTimeUtc(userOccupiedKeep,DateTime.UtcNow.AddDays(-2));
+    var userOccupiedRows=FileOps.FindDuplicateRows(new[]{new FileInfo(userOccupiedKeep),new FileInfo(userOccupiedCopy)},()=>false,(en,ms)=>en);
+    var userOccupiedCandidate=userOccupiedRows.Single(occupiedCandidate=>occupiedCandidate.CanSelect); userOccupiedCandidate.Sel=true;
+    Check(!userMove(userOccupiedProfile,userOccupiedCandidate,Guid.NewGuid()) &&
+      File.Exists(userOccupiedKeep) && File.Exists(userOccupiedCopy) && File.ReadAllText(userOccupiedSentinel)=="keep" &&
+      !File.Exists(Path.Combine(userOccupiedVault,".kemas-vault-v1")),
+      "S01 production move refuses unmarked reserved vault without adopting or moving any file");
     // Recovery folder name is reserved even if the durable marker is missing
     // or damaged. Ordinary cleanup must never adopt it or inspect its payloads.
     var protectProfile=Path.Combine(root,"recovery-protection-profile");
