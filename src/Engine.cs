@@ -810,19 +810,31 @@ namespace Kemas
             if (why != null) { r.State = ItemState.Skipped; r.Notes.Add(why); return r; }
             if (Cancel) { r.State = ItemState.Skipped; return r; }
             bool isTemp = t.Key == "usertemp" || t.Key == "wintemp";
-            bool started = false;
+            bool started = false, preparationFailed = false;
             try
             {
-                foreach (var step in new[] { t.Before, t.Custom })
+                var steps = new[] { t.Before, t.Custom };
+                for (int stepIndex = 0; stepIndex < steps.Length; stepIndex++)
                 {
                     if (Cancel) break;
+                    var step = steps[stepIndex];
                     if (step == null) continue;
                     started = true;
                     try { step(); }
-                    catch (CleanException ce) { r.State = ItemState.Partial; r.Notes.Add(ce.Message); }
-                    catch (Exception ex) { r.State = ItemState.Partial; r.Notes.Add(Friendly(ex)); }
+                    catch (CleanException ce)
+                    {
+                        r.State = ItemState.Partial; r.Notes.Add(ce.Message);
+                        if (stepIndex == 0) { preparationFailed = true; break; }
+                    }
+                    catch (Exception ex)
+                    {
+                        r.State = ItemState.Partial; r.Notes.Add(Friendly(ex));
+                        if (stepIndex == 0) { preparationFailed = true; break; }
+                    }
                 }
-                if (!Cancel && t.Folders != null && !t.NoFolderClear)
+                // Before is a prerequisite; independent Custom failure keeps
+                // its existing partial-clean behavior.
+                if (!Cancel && !preparationFailed && t.Folders != null && !t.NoFolderClear)
                 {
                     started = true;
                     foreach (var folder in folderSnapshot)
@@ -838,7 +850,7 @@ namespace Kemas
                         }, folder.Directories)) locked++;
                     }
                 }
-                if (!Cancel && t.Files != null)
+                if (!Cancel && !preparationFailed && t.Files != null)
                 {
                     started = true;
                     foreach (var item in directSnapshot)
@@ -864,7 +876,10 @@ namespace Kemas
             // explicit-file bytes count only successful verified dispositions.
             r.Freed = Math.Max(0, (before - directBefore - folderBefore) - (t.Size - directAfter - folderAfter)) +
                 directRemoved + folderRemoved;
-            if (t.MeasureByDrive) { r.Freed = Math.Max(0, FreeSpace() - driveBefore); t.Size = 0; }
+            if (t.MeasureByDrive && !preparationFailed) { r.Freed = Math.Max(0, FreeSpace() - driveBefore); t.Size = 0; }
+            // Preparation did not authorize any cleanup. A changed custom
+            // estimate or drive free space cannot be attributed to removal.
+            if (preparationFailed) r.Freed = 0;
             r.Locked = locked;
             r.Scheduled = scheduled;
             if ((locked > 0 || scheduled > 0 || Cancel) && r.State == ItemState.Done) r.State = ItemState.Partial;
