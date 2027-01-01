@@ -1038,6 +1038,46 @@ class T {
         File.Exists(deferFile),"K-04 locked old temp is not queued for unverified restart deletion");
     }
     Check(File.ReadAllText(deferFile)=="old locked","K-04 locked old temp content retained for later rescan");
+    // K-04 target-wide capture budget: never act on a partially captured target.
+    foreach (var budgetCase in new[]{"exact","aggregate","single"})
+    {
+      var budgetScope=Path.Combine(root,"cleaner-budget-"+budgetCase);
+      var budgetOne=Path.Combine(budgetScope,"one");
+      var budgetTwo=Path.Combine(budgetScope,"two");
+      Directory.CreateDirectory(budgetOne); Directory.CreateDirectory(budgetTwo);
+      var budgetA=Path.Combine(budgetOne,"a.bin");
+      var budgetB=Path.Combine(budgetOne,"b.bin");
+      var budgetC=Path.Combine(budgetTwo,"c.bin");
+      var budgetD=Path.Combine(budgetTwo,"d.bin");
+      File.WriteAllText(budgetA,"one"); File.WriteAllText(budgetB,"two");
+      File.WriteAllText(budgetC,"three"); File.WriteAllText(budgetD,"four");
+      int budgetPrepare=0,budgetCustom=0;
+      var budgetCleaner=new Cleaner { FolderEntryBudget=budgetCase=="single"?1:budgetCase=="aggregate"?3:2 };
+      var budgetResult=budgetCleaner.Clean(new CleanTarget { Key="fixture",
+        Folders=()=>budgetCase=="aggregate"?new[]{budgetOne,budgetTwo}:new[]{budgetOne},
+        Before=()=>budgetPrepare++,Custom=()=>budgetCustom++ });
+      if (budgetCase=="exact")
+        Check(budgetResult.State==ItemState.Done && budgetResult.Freed==6 && budgetPrepare==1 && budgetCustom==1 &&
+          !File.Exists(budgetA) && !File.Exists(budgetB) && File.Exists(budgetC) && File.Exists(budgetD),
+          "K-04 exact folder capture budget succeeds");
+      else
+        Check(budgetResult.State==ItemState.Partial && budgetResult.Freed==0 && budgetPrepare==0 && budgetCustom==0 &&
+          File.Exists(budgetA) && File.ReadAllText(budgetA)=="one" && File.Exists(budgetB) && File.ReadAllText(budgetB)=="two" &&
+          File.Exists(budgetC) && File.ReadAllText(budgetC)=="three" && File.Exists(budgetD) && File.ReadAllText(budgetD)=="four",
+          "K-04 incomplete folder budget prevents all target preparation and actions: "+budgetCase);
+    }
+    var hashCancelPath=Path.Combine(root,"hash-cancel.bin");
+    File.WriteAllBytes(hashCancelPath,new byte[256*1024]);
+    int hashChecks=0;
+    FileOps.CacheItem interruptedItem;
+    Check(!FileOps.TryReadDirectItem(hashCancelPath,out interruptedItem,true,()=>++hashChecks>=3) &&
+      hashChecks>=3 && File.Exists(hashCancelPath),"K-04 cancellation interrupts direct fingerprint capture");
+    FileOps.CacheItem knownItem;
+    Check(FileOps.TryReadDirectItem(hashCancelPath,out knownItem,true),"K-04 uninterrupted direct fingerprint control");
+    hashChecks=0;
+    Check(!FileOps.DeleteDirectItem(knownItem,()=>++hashChecks>=3) && hashChecks>=3 &&
+      File.Exists(hashCancelPath) && new FileInfo(hashCancelPath).Length==256*1024,
+      "K-04 cancellation during exclusive fingerprint prevents deletion");
     // --- cancellation: never start new destructive operations after Stop.
     var abortDir=Path.Combine(root,"abort"); Directory.CreateDirectory(abortDir);
     var abortFile=Path.Combine(abortDir,"a.txt"); File.WriteAllText(abortFile,"keep");

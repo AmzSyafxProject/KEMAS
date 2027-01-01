@@ -530,6 +530,8 @@ namespace Kemas
             catch { return true; }
             return false;
         }
+        // Configurable internally for deterministic small synthetic budget tests.
+        internal int FolderEntryBudget = 100000;
         // Capture a bounded set of eligible files and directory identities.
         // Locked, redirected, protected and recent files are not authorized.
         FolderAction CaptureFolder(string root, FileOps.DuplicateFileIdentity rootId, DateTime cutoff)
@@ -549,7 +551,7 @@ namespace Kemas
                         folder.Directories.Add(current, id);
                         foreach (var entry in Directory.EnumerateFileSystemEntries(current))
                         {
-                            if (Cancel || ++examined > 100000) return false;
+                            if (Cancel || ++examined > FolderEntryBudget) return false;
                             var attributes = File.GetAttributes(entry);
                             if ((attributes & FileAttributes.ReparsePoint) != 0) { locked++; continue; }
                             if ((attributes & FileAttributes.Directory) != 0) { pending.Push(entry); continue; }
