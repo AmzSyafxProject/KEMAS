@@ -34,6 +34,7 @@ jobs:
           @'
           using System;
           using System.IO;
+          using System.Linq;
           using System.Windows;
           using System.Windows.Controls;
           using System.Windows.Media;
@@ -117,6 +118,123 @@ jobs:
                         throw new InvalidOperationException("S01 empty folders scan-only page did not show one synthetic result, localized notice, and scan-only toolbar.");
                       Console.WriteLine("PASS S01 Empty Folders localized scan-only page; synthetic directory retained.");
                     } finally { Directory.Delete(emptyUiRoot,true); }
+                    // Test the live duplicate/recovery views and actual confirmation on a disposable profile.
+                    var dupScanMethod=typeof(MainWin).GetMethod("ModDupesAt",flags);
+                    var dupRecoveryMethod=typeof(MainWin).GetMethod("ModDupesRecoveryAt",flags);
+                    if(dupScanMethod==null || dupRecoveryMethod==null)
+                      throw new InvalidOperationException("S01 Duplicate Finder has no synthetic-root recovery view boundary; native recycle remains exposed.");
+                    var dupUiRoot=Path.Combine(Path.GetTempPath(),"kemas-dupe-recovery-ui-"+Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(dupUiRoot);
+                    var dupUiVault=Path.Combine(dupUiRoot,".KEMAS-Recovery");
+                    var dupUiKeep=Path.Combine(dupUiRoot,"keep.bin");
+                    var dupUiA=Path.Combine(dupUiRoot,"copy-a.bin");
+                    var dupUiB=Path.Combine(dupUiRoot,"copy-b.bin");
+                    var dupUiBytes=new byte[1024*1024]; dupUiBytes[3]=27;
+                    File.WriteAllBytes(dupUiKeep,dupUiBytes); File.WriteAllBytes(dupUiA,dupUiBytes); File.WriteAllBytes(dupUiB,dupUiBytes);
+                    File.SetLastWriteTimeUtc(dupUiKeep,DateTime.UtcNow.AddDays(-2));
+                    var dupUiPageField=typeof(MainWin).GetField("currentPage",flags);
+                    var dupUiPriorPage=dupUiPageField.GetValue(main);
+                    try {
+                      // Set the logical route only; never invoke the real profile scanner.
+                      dupUiPageField.SetValue(main,"PageDupes");
+                      var dupUiPages=(System.Collections.Generic.Dictionary<string,Grid>)typeof(MainWin).GetField("modPages",flags).GetValue(main);
+                      var dupUiLoading=(System.Collections.Generic.Dictionary<string,int>)typeof(MainWin).GetField("modLoading",flags).GetValue(main);
+                      var dupUiBusy=typeof(MainWin).GetField("busy",flags);
+                      Action waitDuplicateUi=()=>{
+                        var deadline=DateTime.UtcNow.AddSeconds(20);
+                        while((dupUiLoading["Dupes"]>0 || (bool)dupUiBusy.GetValue(main)) && DateTime.UtcNow<deadline) {
+                          w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
+                          System.Threading.Thread.Sleep(5);
+                        }
+                        if(dupUiLoading["Dupes"]!=0 || (bool)dupUiBusy.GetValue(main))
+                          throw new InvalidOperationException("S01 Duplicate Finder recovery UI timed out");
+                      };
+                      Func<System.Collections.Generic.List<DependencyObject>> readDuplicateUi=()=>{
+                        var result=new System.Collections.Generic.List<DependencyObject>();
+                        var pending=new System.Collections.Generic.Stack<DependencyObject>(); pending.Push(dupUiPages["Dupes"]);
+                        while(pending.Count>0) {
+                          var node=pending.Pop(); result.Add(node);
+                          foreach(var child in LogicalTreeHelper.GetChildren(node)) if(child is DependencyObject) pending.Push((DependencyObject)child);
+                        }
+                        return result;
+                      };
+                      Func<string,Button> getDuplicateButton=label=>readDuplicateUi().OfType<Button>().FirstOrDefault(button=>object.Equals(button.Content,label));
+                      var restoreLabel=mode=="dark"?"Pulihkan pilihan":"Restore selected";
+                      var refreshLabel=mode=="dark"?"Muat semula":"Refresh";
+                      dupScanMethod.Invoke(main,new object[]{dupUiRoot});
+                      waitDuplicateUi();
+                      var dupUiScanNodes=readDuplicateUi();
+                      var dupUiScanTable=dupUiScanNodes.OfType<DataGrid>().SingleOrDefault();
+                      var dupUiRecoveryButton=getDuplicateButton(mode=="dark"?"Pemulihan":"Recovery");
+                      if(dupUiScanTable==null || dupUiScanTable.Items.Count!=3 || dupUiRecoveryButton==null ||
+                         dupUiScanNodes.OfType<Button>().Count()!=2 || Directory.Exists(dupUiVault))
+                        throw new InvalidOperationException("S01 temporary duplicate scan-only view must show three results, recovery and scan only; no vault creation.");
+                      Console.WriteLine("PASS S01 Duplicate Finder scan-only during migration, localized recovery entry, no vault on scan.");
+                      dupUiRecoveryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                      waitDuplicateUi();
+                      var emptyRestore=getDuplicateButton(restoreLabel);
+                      if(emptyRestore==null || emptyRestore.IsEnabled || Directory.Exists(dupUiVault) ||
+                         !readDuplicateUi().OfType<TextBlock>().Any(label=>label.Text==(mode=="dark"?"Tiada rekod pemulihan":"No recovery records")))
+                        throw new InvalidOperationException("S01 empty recovery view must be localized, read-only, and disable restore.");
+                      Console.WriteLine("PASS S01 localized empty recovery inventory, restore disabled, no vault created.");
+                      var seedRows=FileOps.FindDuplicateRows(new[]{new FileInfo(dupUiKeep),new FileInfo(dupUiA),new FileInfo(dupUiB)},()=>false,(en,ms)=>en);
+                      var seedIds=new System.Collections.Generic.Dictionary<string,Guid>(StringComparer.OrdinalIgnoreCase);
+                      foreach(var seedRow in seedRows.Where(row=>row.CanSelect)) {
+                        seedRow.Sel=true; var seedId=Guid.NewGuid();
+                        if(!FileOps.WithUserRecoveryVault(dupUiRoot,true,vault=>FileOps.TryQuarantineDuplicate(seedRow,vault,seedId)))
+                          throw new InvalidOperationException("S01 could not prepare real synthetic quarantined payload.");
+                        seedIds[(string)seedRow.Tag]=seedId;
+                      }
+                      if(seedIds.Count!=2 || File.Exists(dupUiA) || File.Exists(dupUiB) || !File.Exists(dupUiKeep))
+                        throw new InvalidOperationException("S01 invalid recovery fixture.");
+                      File.WriteAllText(dupUiB,"occupied");
+                      getDuplicateButton(refreshLabel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); waitDuplicateUi();
+                      var recoveryNodes=readDuplicateUi();
+                      var recoveryTable=recoveryNodes.OfType<DataGrid>().SingleOrDefault();
+                      var restoreButton=getDuplicateButton(restoreLabel);
+                      if(recoveryTable==null || restoreButton==null || restoreButton.IsEnabled ||
+                         recoveryNodes.OfType<Button>().Count()!=3 || recoveryTable.Items.Count!=2)
+                        throw new InvalidOperationException("S01 recovery view must show two records with restore disabled until explicit selection.");
+                      var readyRow=recoveryTable.Items.OfType<ModRow>().Single(row=>row.C0=="copy-a.bin");
+                      var occupiedRow=recoveryTable.Items.OfType<ModRow>().Single(row=>row.C0=="copy-b.bin");
+                      if(readyRow.C3!=(mode=="dark"?"Sedia dipulihkan":"Ready to restore") ||
+                         occupiedRow.C3!=(mode=="dark"?"Laluan asal telah diisi":"Original path occupied"))
+                        throw new InvalidOperationException("S01 recovery states must be localized and distinguish collision.");
+                      recoveryTable.SelectedItem=occupiedRow;
+                      if(restoreButton.IsEnabled) throw new InvalidOperationException("S01 occupied recovery row allowed restore.");
+                      recoveryTable.SelectedItem=readyRow;
+                      if(!restoreButton.IsEnabled) throw new InvalidOperationException("S01 recoverable row did not allow restore.");
+                      restoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                      var confirmLayer=(Grid)w.FindName("DialogLayer");
+                      var confirmMsg=(TextBlock)w.FindName("DialogMsg");
+                      if(confirmLayer.Visibility!=Visibility.Visible || !confirmMsg.Text.Contains(dupUiA) ||
+                         File.Exists(dupUiA)) throw new InvalidOperationException("S01 recovery confirmation missing or action started early.");
+                      ((Button)w.FindName("BtnDialogNo")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                      if(File.Exists(dupUiA) || !File.Exists(Path.Combine(dupUiVault,seedIds[dupUiA].ToString("N")+".bin")))
+                        throw new InvalidOperationException("S01 recovery cancel changed files.");
+                      restoreButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                      ((Button)w.FindName("BtnDialogYes")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); waitDuplicateUi();
+                      if(!File.Exists(dupUiA) || !File.ReadAllBytes(dupUiA).SequenceEqual(dupUiBytes) ||
+                         !File.ReadAllBytes(dupUiKeep).SequenceEqual(dupUiBytes) || File.ReadAllText(dupUiB)!="occupied" ||
+                         File.Exists(Path.Combine(dupUiVault,seedIds[dupUiA].ToString("N")+".bin")) ||
+                         !File.Exists(Path.Combine(dupUiVault,seedIds[dupUiB].ToString("N")+".bin")))
+                        throw new InvalidOperationException("S01 actual UI restore did not preserve original, restored bytes, and occupied payload.");
+                      var refreshedTable=readDuplicateUi().OfType<DataGrid>().SingleOrDefault();
+                      if(refreshedTable==null || !refreshedTable.Items.OfType<ModRow>().Any(row=>row.C0=="copy-a.bin" &&
+                         row.C3==(mode=="dark"?"Di lokasi asal":"At original location")) || getDuplicateButton(restoreLabel).IsEnabled)
+                        throw new InvalidOperationException("S01 recovery view did not refresh and disable completed restore.");
+                      Console.WriteLine("PASS S01 actual localized recovery selection, collision disable, cancel and confirmed restore, refresh.");
+                      File.WriteAllText(Path.Combine(dupUiVault,".kemas-vault-v1"),"corrupt");
+                      getDuplicateButton(refreshLabel).RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); waitDuplicateUi();
+                      if(getDuplicateButton(restoreLabel).IsEnabled || readDuplicateUi().OfType<DataGrid>().Any() ||
+                         !readDuplicateUi().OfType<TextBlock>().Any(label=>label.Text==(mode=="dark"?"Inventori pemulihan tidak lengkap":"Recovery inventory incomplete")) ||
+                         File.ReadAllText(dupUiB)!="occupied" || !File.Exists(Path.Combine(dupUiVault,seedIds[dupUiB].ToString("N")+".bin")))
+                        throw new InvalidOperationException("S01 damaged marker must disable recovery actions without changing data.");
+                      Console.WriteLine("PASS S01 localized incomplete recovery inventory fails closed.");
+                    } finally {
+                      dupUiPageField.SetValue(main,dupUiPriorPage);
+                      Directory.Delete(dupUiRoot,true);
+                    }
                     foreach (var route in cases) {
                       var pair = route.Split(':');
                       var name = pair[0];
