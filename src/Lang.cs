@@ -470,6 +470,7 @@ namespace Kemas
             A("note_admin_needed", "needs administrator rights, which the Store edition does not use. The installer edition on the KEMAS website can clean this.", "perlu hak pentadbir, yang tidak digunakan edisi Store. Edisi pemasang di laman web KEMAS boleh membersihkannya.");
             A("note_wu_pending", "skipped: a Windows update is waiting for a restart", "dilangkau: kemas kini Windows sedang menunggu restart");
             A("note_recent", "temp files newer than 24 hours were kept (see Settings)", "fail temp lebih baharu dari 24 jam disimpan (lihat Tetapan)");
+            A("note_capture_budget", "cleanup skipped: folder inspection limit reached; no files removed from this category", "pembersihan dilangkau: had pemeriksaan folder dicapai; tiada fail dibuang daripada kategori ini");
             A("note_browser", "a browser is open - close it for a deeper clean", "pelayar sedang dibuka - tutup untuk pembersihan lebih mendalam");
             A("note_stopped", "stopped before it started", "dihentikan sebelum bermula");
             A("note_locked", "{0} file(s) in use were skipped", "{0} fail sedang digunakan dilangkau");

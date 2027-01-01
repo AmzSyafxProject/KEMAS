@@ -456,7 +456,7 @@ namespace Kemas
         }
         // Capture exactly the explicit files and folder roots measured for this execution.
         long MeasureCore(CleanTarget t, List<FileOps.CacheItem> snapshot, List<FolderAction> folders,
-            out long directBytes, out long folderBytes)
+            out long directBytes, out long folderBytes, FolderBudget budget = null)
         {
             long total = 0;
             directBytes = 0;
@@ -471,7 +471,7 @@ namespace Kemas
                     var seenFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                     foreach (var p in t.Folders())
                     {
-                        if (Cancel) break;
+                        if (Cancel || (budget != null && budget.Exhausted)) break;
                         if (string.IsNullOrEmpty(p)) continue;
                         var full = Path.GetFullPath(p).TrimEnd('\\', '/');
                         if (!seenFolders.Add(full)) continue;
@@ -482,7 +482,7 @@ namespace Kemas
                             if (full.Length <= 3 || NeverClean.Contains(Norm(full)) ||
                                 !FileOps.WithPlainDirectory(full, null, id =>
                                 {
-                                    var captured = CaptureFolder(full, id, cutoff);
+                                    var captured = CaptureFolder(full, id, cutoff, budget);
                                     if (captured == null) return false;
                                     size = captured.Bytes;
                                     folders.Add(captured);
@@ -498,6 +498,7 @@ namespace Kemas
                         if (!t.NoFolderClear) folderBytes += size;
                     }
                 }
+                if (budget != null && budget.Exhausted) return total;
                 if (t.Files != null)
                 {
                     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -532,14 +533,25 @@ namespace Kemas
         }
         // Configurable internally for deterministic small synthetic budget tests.
         internal int FolderEntryBudget = 100000;
+        sealed class FolderBudget
+        {
+            int remaining;
+            internal bool Exhausted { get; private set; }
+            internal FolderBudget(int limit) { remaining = Math.Max(0, limit); }
+            internal bool Take()
+            {
+                if (remaining <= 0) { Exhausted = true; return false; }
+                remaining--;
+                return true;
+            }
+        }
         // Capture a bounded set of eligible files and directory identities.
         // Locked, redirected, protected and recent files are not authorized.
-        FolderAction CaptureFolder(string root, FileOps.DuplicateFileIdentity rootId, DateTime cutoff)
+        FolderAction CaptureFolder(string root, FileOps.DuplicateFileIdentity rootId, DateTime cutoff, FolderBudget budget)
         {
             var folder = new FolderAction { Path = root, Id = rootId };
             var pending = new Stack<string>();
             pending.Push(root);
-            int examined = 0;
             try
             {
                 while (pending.Count != 0)
@@ -551,7 +563,7 @@ namespace Kemas
                         folder.Directories.Add(current, id);
                         foreach (var entry in Directory.EnumerateFileSystemEntries(current))
                         {
-                            if (Cancel || ++examined > FolderEntryBudget) return false;
+                            if (Cancel || budget == null || !budget.Take()) return false;
                             var attributes = File.GetAttributes(entry);
                             if ((attributes & FileAttributes.ReparsePoint) != 0) { locked++; continue; }
                             if ((attributes & FileAttributes.Directory) != 0) { pending.Push(entry); continue; }
@@ -613,7 +625,7 @@ namespace Kemas
                 var cutoff = isTemp && SkipRecentTemp ? DateTime.Now.AddHours(-24) : default(DateTime);
                 return FileOps.WithPlainDirectory(full, null, id =>
                 {
-                    var folder = CaptureFolder(full, id, cutoff);
+                    var folder = CaptureFolder(full, id, cutoff, new FolderBudget(FolderEntryBudget));
                     if (folder == null) { locked++; return false; }
                     ExecuteFolder(folder);
                     return true;
@@ -657,8 +669,18 @@ namespace Kemas
             var directSnapshot = new List<FileOps.CacheItem>();
             var folderSnapshot = new List<FolderAction>();
             long directBefore, folderBefore, directRemoved = 0, folderRemoved = 0;
-            long before = MeasureCore(t, directSnapshot, folderSnapshot, out directBefore, out folderBefore);
+            var budget = new FolderBudget(FolderEntryBudget);
+            long before = MeasureCore(t, directSnapshot, folderSnapshot, out directBefore, out folderBefore, budget);
             if (Cancel) { r.State = ItemState.Skipped; return r; }
+            if (budget.Exhausted)
+            {
+                // An earlier complete root is not permission to run an
+                // incomplete target or its preparation/custom actions.
+                r.State = ItemState.Partial;
+                r.Locked = Math.Max(1, locked);
+                r.Notes.Add("note_capture_budget");
+                return r;
+            }
             long driveBefore = t.MeasureByDrive ? FreeSpace() : 0;
             bool isTemp = t.Key == "usertemp" || t.Key == "wintemp";
             bool started = false;
