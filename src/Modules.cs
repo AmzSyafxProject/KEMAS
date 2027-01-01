@@ -197,7 +197,8 @@ namespace Kemas
         }
         static bool RecycleGuarded(IEnumerable<string> paths, Action<string> diagnostic, Action<IntPtr> receipt, Func<string, bool> validate)
         {
-            return RecycleWithNative(paths, (list, flags) => RecycleShell(list, flags, diagnostic, receipt, validate));
+            return RecycleWithNative(paths, (list, flags) => RecycleShell(list, flags, diagnostic, receipt,
+                path => !RecoveryRecycleBlocked(path) && (validate == null || validate(path))));
         }
         // The native adapter consumes the exact operation flags and validated request.
         internal static bool RecycleWithNative(IEnumerable<string> paths, Func<List<string>, uint, bool> native)
@@ -212,7 +213,7 @@ namespace Kemas
             var list = paths.ToList();
             // A missing or non-drive-absolute source is a skipped request.
             // SHFileOperation ignores undo for non-fully-qualified source names.
-            if (list.Count == 0 || list.Any(p => !HasDriveAbsolutePath(p) || (!File.Exists(p) && !Directory.Exists(p)))) return false;
+            if (list.Count == 0 || list.Any(p => !HasDriveAbsolutePath(p) || (!File.Exists(p) && !Directory.Exists(p)) || RecoveryRecycleBlocked(p))) return false;
             return shell(list);
         }
         static bool HasDriveAbsolutePath(string path)
@@ -302,6 +303,7 @@ namespace Kemas
         // Do not open files through redirected ancestors, including the leaf.
         static bool PlainDuplicatePath(string path)
         {
+            if (RecoveryPathProtected(path)) return false;
             var attrs = File.GetAttributes(path);
             if ((attrs & (FileAttributes.Directory | FileAttributes.ReparsePoint | FileAttributes.System)) != 0) return false;
             for (var dir = new FileInfo(path).Directory; dir != null; dir = dir.Parent)
@@ -454,6 +456,87 @@ namespace Kemas
         }
         internal const string RecoveryVaultName = ".KEMAS-Recovery";
         const string RecoveryVaultMarker = ".kemas-vault-v1";
+        // Protect the reserved component independently of marker state, even
+        // in synthetic/custom scan roots. A missing marker is never permission.
+        internal static bool RecoveryNameInPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || path.IndexOf(RecoveryVaultName, StringComparison.OrdinalIgnoreCase) < 0) return false;
+            return path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                .Any(part => StringComparer.OrdinalIgnoreCase.Equals(part.TrimEnd('.', ' '), RecoveryVaultName));
+        }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+        static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle handle,
+            StringBuilder path, uint length, uint flags);
+        static bool TryFinalRecoveryPath(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out string path)
+        {
+            path = null;
+            if (handle.IsInvalid) return false;
+            var buffer = new StringBuilder(1024);
+            uint length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
+            if (length == 0 || length >= 32768) return false;
+            if (length >= buffer.Capacity)
+            {
+                buffer = new StringBuilder((int)length + 1);
+                length = GetFinalPathNameByHandleW(handle, buffer, (uint)buffer.Capacity, 0);
+                if (length == 0 || length >= buffer.Capacity) return false;
+            }
+            path = buffer.ToString();
+            return !string.IsNullOrEmpty(path);
+        }
+        static bool RecoveryHandleProtected(Microsoft.Win32.SafeHandles.SafeFileHandle handle)
+        {
+            string final;
+            return !TryFinalRecoveryPath(handle, out final) || RecoveryNameInPath(final);
+        }
+        // Existing path or nearest existing parent. Unknown/unsupported path
+        // resolution fails closed; DOS aliases and junctions into the vault
+        // cannot authorize an ordinary action.
+        internal static bool RecoveryPathProtected(string path)
+        {
+            try
+            {
+                if (!QuarantineOrdinaryPath(path)) return true;
+                var full = Path.GetFullPath(path);
+                if (RecoveryNameInPath(full)) return true;
+                for (var current = full; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
+                {
+                    try { File.GetAttributes(current); }
+                    catch (FileNotFoundException) { continue; }
+                    catch (DirectoryNotFoundException) { continue; }
+                    using (var handle = CreateFileW(current, 0x80u, 7u, IntPtr.Zero, 3u, 0x02000000u, IntPtr.Zero))
+                        return RecoveryHandleProtected(handle);
+                }
+            }
+            catch { }
+            return true;
+        }
+        static bool RecoveryRecycleBlocked(string path)
+        {
+            if (RecoveryPathProtected(path)) return true;
+            try
+            {
+                if (!Directory.Exists(path)) return false;
+                // A containing profile is never a recyclable folder. Also
+                // refuse a supplied directory with a reserved immediate child.
+                var child = Path.Combine(path, RecoveryVaultName);
+                if (Directory.Exists(child) || File.Exists(child)) return true;
+                var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                if (!QuarantineOrdinaryPath(profile)) return true;
+                // Compare resolved directory paths to include ordinary aliases.
+                using (var target = CreateFileW(path, 0x80u, 7u, IntPtr.Zero, 3u, 0x02000000u, IntPtr.Zero))
+                {
+                    string targetPath;
+                    if (!TryFinalRecoveryPath(target, out targetPath)) return true;
+                    targetPath = targetPath.TrimEnd(Path.DirectorySeparatorChar);
+                    // A vault is only allowed in a plain ordinary profile;
+                    // compare to the known local profile path without opening it.
+                    var homePath = @"\\?\" + Path.GetFullPath(profile).TrimEnd(Path.DirectorySeparatorChar);
+                    return StringComparer.OrdinalIgnoreCase.Equals(targetPath, homePath) ||
+                        homePath.StartsWith(targetPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            catch { return true; }
+        }
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
         [return: MarshalAs(UnmanagedType.Bool)]
         static extern bool CreateDirectoryW(string path, IntPtr securityAttributes);
@@ -594,7 +677,7 @@ namespace Kemas
                 vault = NormalizeEmptyPath(vault);
                 if (vault == null || Path.GetDirectoryName(vault) == null ||
                     !QuarantineOrdinaryPath(selected) || !QuarantineOrdinaryPath(retained) ||
-                    !QuarantineOrdinaryPath(vault) ||
+                    !QuarantineOrdinaryPath(vault) || RecoveryNameInPath(selected) || RecoveryNameInPath(retained) ||
                     StringComparer.OrdinalIgnoreCase.Equals(selected, retained) ||
                     selected.StartsWith(vault + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
                     retained.StartsWith(vault + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
@@ -619,7 +702,8 @@ namespace Kemas
                             DuplicateFileIdentity currentVault;
                             if (!ReadCacheHandle(originalHandle, retained, out originalItem, out originalInfo) || originalItem.Directory ||
                                 !ReadCacheHandle(candidateHandle, selected, out candidateItem, out candidateInfo) || candidateItem.Directory ||
-                                candidateInfo.Links != 1 || (candidateInfo.Attributes & (uint)FileAttributes.ReadOnly) != 0 ||
+                                candidateInfo.Links != 1 || RecoveryHandleProtected(originalHandle) || RecoveryHandleProtected(candidateHandle) ||
+                                (candidateInfo.Attributes & (uint)FileAttributes.ReadOnly) != 0 ||
                                 SameDuplicateIdentity(originalItem.Id, candidateItem.Id) ||
                                 !SameDuplicateIdentity(originalItem.Id, row.DuplicateRetainedFileId) ||
                                 !SameDuplicateIdentity(candidateItem.Id, row.DuplicateFileId) ||
@@ -974,7 +1058,7 @@ namespace Kemas
                 foreach (var f in files) if ((f.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System)) == 0) yield return f;
                 foreach (var s in subs)
                 {
-                    if ((s.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0) continue;
+                    if ((s.Attributes & (FileAttributes.ReparsePoint | FileAttributes.System)) != 0 || RecoveryNameInPath(s.FullName)) continue;
                     if (d == root && (s.Name == "AppData" || s.Name.StartsWith("."))) continue;
                     stack.Push(s.FullName);
                 }
@@ -1010,7 +1094,7 @@ namespace Kemas
         }
         static bool EmptyScopeAllows(string root, string path)
         {
-            if (root == null || path == null || !path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+            if (root == null || path == null || RecoveryPathProtected(root) || RecoveryPathProtected(path) || !path.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
                 !PlainEmptyDirectory(root)) return false;
             var parts = path.Substring(root.Length + 1).Split(Path.DirectorySeparatorChar);
             if (parts.Length == 0 || StringComparer.OrdinalIgnoreCase.Equals(parts[0], "AppData") ||
@@ -1043,7 +1127,7 @@ namespace Kemas
         }
         internal static bool IsEmptyFolderTree(string path, Func<bool> cancel, int maxDirectories = 10000)
         {
-            if (!HasDriveAbsolutePath(path) || cancel == null || maxDirectories < 1) return false;
+            if (!HasDriveAbsolutePath(path) || cancel == null || maxDirectories < 1 || RecoveryPathProtected(path)) return false;
             try
             {
                 var pending = new Stack<string>();
@@ -1053,7 +1137,7 @@ namespace Kemas
                 {
                     if (cancel()) return false;
                     var current = pending.Pop();
-                    if (!PlainEmptyDirectory(current)) return false;
+                    if (!PlainEmptyDirectory(current) || RecoveryNameInPath(current)) return false;
                     // Top-directory-only enumeration, never recursive walking.
                     foreach (var entry in Directory.EnumerateFileSystemEntries(current))
                     {
@@ -1086,7 +1170,7 @@ namespace Kemas
             {
                 root = NormalizeEmptyPath(root);
                 DuplicateFileIdentity scopeIdentity;
-                if (root == null || !TryEmptyDirectoryIdentity(root, out scopeIdentity)) return rows;
+                if (root == null || RecoveryPathProtected(root) || !TryEmptyDirectoryIdentity(root, out scopeIdentity)) return rows;
                 var rootNode = new EmptyScanNode { Path = root };
                 var nodes = new List<EmptyScanNode> { rootNode };
                 var pending = new Stack<EmptyScanNode>();
@@ -1104,7 +1188,7 @@ namespace Kemas
                             if (cancel() || examined >= maxEntries) return new List<ModRow>();
                             examined++;
                             var name = Path.GetFileName(entry);
-                            if (current == rootNode && (StringComparer.OrdinalIgnoreCase.Equals(name, "AppData") || name.StartsWith(".", StringComparison.Ordinal)))
+                            if (RecoveryNameInPath(entry) || (current == rootNode && (StringComparer.OrdinalIgnoreCase.Equals(name, "AppData") || name.StartsWith(".", StringComparison.Ordinal))))
                             {
                                 current.Empty = false;
                                 continue;
@@ -1210,7 +1294,7 @@ namespace Kemas
             { "Cache", "Code Cache", "GPUCache", "CachedData", "ShaderCache", "GrShaderCache", "DawnCache", "INetCache", "cache2" };
         static bool ProtectedCacheRoot(string path)
         {
-            if (path == null) return true;
+            if (path == null || RecoveryPathProtected(path)) return true;
             foreach (var folder in new[] { Environment.SpecialFolder.Windows, Environment.SpecialFolder.System,
                 Environment.SpecialFolder.UserProfile, Environment.SpecialFolder.ProgramFiles,
                 Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.CommonApplicationData,
@@ -1252,7 +1336,7 @@ namespace Kemas
         {
             try
             {
-                if (scope == null || path == null || !PlainEmptyDirectory(scope)) return false;
+                if (scope == null || path == null || RecoveryNameInPath(path) || RecoveryPathProtected(scope) || !PlainEmptyDirectory(scope)) return false;
                 if (StringComparer.OrdinalIgnoreCase.Equals(scope, path)) return true;
                 if (!path.StartsWith(scope + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return false;
                 var parts = path.Substring(scope.Length + 1).Split(Path.DirectorySeparatorChar);
@@ -1395,11 +1479,11 @@ namespace Kemas
             // Check ancestors before opening any child, and do not follow a
             // reparse-point leaf even if it appears during the open.
             var parent = Path.GetDirectoryName(path);
-            if (parent == null || !PlainEmptyDirectory(parent)) return false;
+            if (parent == null || RecoveryNameInPath(path) || !PlainEmptyDirectory(parent)) return false;
             using (var handle = CreateFileW(path, 0x80u, 0x7u, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
             {
                 CacheHandleInfo info;
-                return ReadCacheHandle(handle, path, out item, out info);
+                return !RecoveryHandleProtected(handle) && ReadCacheHandle(handle, path, out item, out info);
             }
         }
         // Explicit Cleaner files have known providers but no cache-root naming
@@ -1451,6 +1535,7 @@ namespace Kemas
             try
             {
                 bool empty = false;
+                if (RecoveryPathProtected(path)) return false;
                 if (!WithPlainDirectory(path, expected, id =>
                 {
                     empty = !Directory.EnumerateFileSystemEntries(path).Any();
@@ -1462,7 +1547,7 @@ namespace Kemas
                 {
                     CacheHandleInfo info;
                     DuplicateFileIdentity identity;
-                    if (handle.IsInvalid || !GetFileInformationByHandle(handle, out info) ||
+                    if (handle.IsInvalid || RecoveryHandleProtected(handle) || !GetFileInformationByHandle(handle, out info) ||
                         (info.Attributes & (uint)FileAttributes.Directory) == 0 ||
                         (info.Attributes & (uint)(FileAttributes.ReparsePoint | FileAttributes.ReadOnly)) != 0 ||
                         !GetFileInformationByHandleEx(handle, FileIdInfo, out identity, (uint)Marshal.SizeOf(typeof(DuplicateFileIdentity))) ||
@@ -1491,6 +1576,7 @@ namespace Kemas
             {
                 if (!HasDriveAbsolutePath(path)) return false;
                 path = Path.GetFullPath(path);
+                if (RecoveryNameInPath(path)) return false;
                 var parents = new Stack<string>();
                 for (var parent = Path.GetDirectoryName(path); !string.IsNullOrEmpty(parent); parent = Path.GetDirectoryName(parent))
                     parents.Push(parent);
@@ -1513,7 +1599,7 @@ namespace Kemas
                 using (var handle = CreateFileW(path, access, share, IntPtr.Zero, 3u, 0x02200000u, IntPtr.Zero))
                 {
                     CacheHandleInfo info;
-                    if (!ReadCacheHandle(handle, path, out item, out info) || item.Directory) return false;
+                    if (RecoveryHandleProtected(handle) || !ReadCacheHandle(handle, path, out item, out info) || item.Directory) return false;
                     if (!fingerprint) return expected == null;
                     if (expected != null && (!SameDuplicateIdentity(expected.Id, item.Id) || expected.Bytes != item.Bytes ||
                         expected.Written != item.Written || info.Links != 1 ||
@@ -1586,7 +1672,7 @@ namespace Kemas
         {
             try
             {
-                if (!CacheScopeAllows(root, allowedRoots)) return false;
+                if (!CacheScopeAllows(root, allowedRoots) || RecoveryNameInPath(item.Path)) return false;
                 // Keep the selected root and its known parent chain from being
                 // renamed during this deletion; reject any changed identities.
                 var chain = new Stack<CacheItem>();
@@ -1620,7 +1706,7 @@ namespace Kemas
                     {
                         CacheItem actual;
                         CacheHandleInfo info;
-                        if (!ReadCacheHandle(handle, item.Path, out actual, out info) || actual.Directory != item.Directory ||
+                        if (RecoveryHandleProtected(handle) || !ReadCacheHandle(handle, item.Path, out actual, out info) || actual.Directory != item.Directory ||
                             !SameDuplicateIdentity(actual.Id, item.Id) || actual.Bytes != item.Bytes ||
                             (!actual.Directory && actual.Written != item.Written) ||
                             ((FileAttributes)info.Attributes & FileAttributes.ReadOnly) != 0 ||
@@ -2286,6 +2372,7 @@ namespace Kemas
                     {
                         foreach (var f in new DirectoryInfo(KnownFolders.Downloads).GetFiles())
                         {
+                            if (FileOps.RecoveryPathProtected(f.FullName)) continue;
                             string why = null; long len = f.Length; var age = DateTime.Now - f.LastWriteTime;
                             if (exts.Contains(f.Extension.ToLowerInvariant()) && age.TotalDays > 30) why = Tx("Installer or archive, ", "Pemasang atau arkib, ") + Ago(f.LastWriteTime);
                             else if (len > 500L * 1024 * 1024) why = Tx("Large download", "Muat turun besar");

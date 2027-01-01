@@ -46,6 +46,7 @@ namespace Kemas
         {
             long cutoff = olderThan == default(DateTime) ? long.MaxValue : olderThan.ToFileTimeUtc();
             if (!IsWindows) return -1;
+            if (FileOps.RecoveryPathProtected(dir)) return 0;
             long total = 0;
             var stack = new Stack<string>();
             stack.Push(dir);
@@ -61,7 +62,7 @@ namespace Kemas
                 {
                     do
                     {
-                        if (d.cFileName == "." || d.cFileName == "..") continue;
+                        if (d.cFileName == "." || d.cFileName == ".." || FileOps.RecoveryNameInPath(d.cFileName)) continue;
                         if ((d.dwFileAttributes & 0x10) != 0)
                         {
                             if ((d.dwFileAttributes & 0x400) == 0) stack.Push(Path.Combine(cur, d.cFileName));   // skip junctions / symlinks
@@ -186,6 +187,7 @@ namespace Kemas
         static bool IsProtectedFile(string full)
         {
             if (string.IsNullOrEmpty(full)) return false;
+            if (FileOps.RecoveryNameInPath(full)) return true;
             if (wallPath.Length > 0 && string.Equals(full, wallPath, StringComparison.OrdinalIgnoreCase)) return true;
             var n = full.ToLowerInvariant();
             return n.Contains(@"\microsoft\windows\themes\") || n.EndsWith("transcodedwallpaper");
@@ -486,7 +488,7 @@ namespace Kemas
             if (Cancel) return 0;
             try
             {
-                if (!Directory.Exists(path) || HasRedirectedAncestor(new DirectoryInfo(path))) return 0;
+                if (!Directory.Exists(path) || FileOps.RecoveryPathProtected(path) || HasRedirectedAncestor(new DirectoryInfo(path))) return 0;
                 long fast = Native.FastTreeSize(Path.GetFullPath(path), () => Cancel, olderThan);
                 if (fast >= 0) return fast;
             }
@@ -495,7 +497,7 @@ namespace Kemas
             {
                 var di = new DirectoryInfo(path);
                 if (!di.Exists || HasRedirectedAncestor(di)) return 0;
-                foreach (var f in di.EnumerateFiles()) if (!IsLink(f) && (olderThan == default(DateTime) || f.LastWriteTime < olderThan)) total += f.Length;
+                foreach (var f in di.EnumerateFiles()) if (!FileOps.RecoveryNameInPath(f.FullName) && !IsLink(f) && (olderThan == default(DateTime) || f.LastWriteTime < olderThan)) total += f.Length;
                 foreach (var d in di.EnumerateDirectories())
                     if ((d.Attributes & FileAttributes.ReparsePoint) == 0) total += TreeSize(d.FullName, olderThan);
             }
@@ -664,6 +666,7 @@ namespace Kemas
         // Locked, redirected, protected and recent files are not authorized.
         FolderAction CaptureFolder(string root, FileOps.DuplicateFileIdentity rootId, DateTime cutoff, FolderBudget budget)
         {
+            if (FileOps.RecoveryPathProtected(root)) return null;
             var folder = new FolderAction { Path = root, Id = rootId };
             var pending = new Stack<string>();
             pending.Push(root);
@@ -679,6 +682,7 @@ namespace Kemas
                         foreach (var entry in Directory.EnumerateFileSystemEntries(current))
                         {
                             if (Cancel || budget == null || !budget.Take()) return false;
+                            if (FileOps.RecoveryNameInPath(entry)) continue;
                             var attributes = File.GetAttributes(entry);
                             if ((attributes & FileAttributes.ReparsePoint) != 0) { locked++; continue; }
                             if ((attributes & FileAttributes.Directory) != 0) { pending.Push(entry); continue; }
@@ -964,16 +968,17 @@ namespace Kemas
             var cutoff = DateTime.Now.AddMinutes(-2);
             foreach (var f in folders)
             {
-                if (!f.Enabled || string.IsNullOrEmpty(f.Path) || !Directory.Exists(f.Path)) continue;
+                if (!f.Enabled || string.IsNullOrEmpty(f.Path) || !Directory.Exists(f.Path) || FileOps.RecoveryPathProtected(f.Path)) continue;
                 FileInfo[] files;
                 try { files = new DirectoryInfo(f.Path).GetFiles(); } catch { continue; }
                 foreach (var file in files)
                 {
-                    if ((file.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0) continue;
+                    if ((file.Attributes & (FileAttributes.Hidden | FileAttributes.System)) != 0 || FileOps.RecoveryNameInPath(file.FullName)) continue;
                     if (SkipExt.Contains(file.Extension) || file.LastWriteTime > cutoff) continue;
                     string sub;
                     if (f.ByDate) sub = DateFolder(file.LastWriteTime, dateFormat);
                     else { if (!map.TryGetValue(file.Extension, out sub)) sub = others; }
+                    if (FileOps.RecoveryPathProtected(Path.Combine(f.Path, sub))) continue;
                     plan.Add(new PlanItem
                     {
                         File = file.Name, Folder = f.Name, Destination = f.Name + Path.DirectorySeparatorChar + sub, Size = Fmt.Size(file.Length),
@@ -1012,6 +1017,8 @@ namespace Kemas
                     string dest;
                     try
                     {
+                        if (FileOps.RecoveryPathProtected(p.Source) || FileOps.RecoveryPathProtected(p.DestDir) ||
+                            FileOps.RecoveryPathProtected(Path.Combine(p.DestDir, p.File))) throw new UnauthorizedAccessException();
                         if (!System.IO.File.Exists(p.Source)) throw new FileNotFoundException();
                         Directory.CreateDirectory(p.DestDir);
                         dest = UniquePath(Path.Combine(p.DestDir, p.File));
@@ -1058,6 +1065,7 @@ namespace Kemas
         public static OrgOutcome Undo(string file, Action<int, int> progress)
         {
             var res = new OrgOutcome { UndoFile = file };
+            if (FileOps.RecoveryPathProtected(file)) { res.Skipped.Add("Recovery|err_access"); return res; }
             var lines = System.IO.File.ReadAllLines(file).Where(l => !string.IsNullOrWhiteSpace(l)).Reverse().ToList();
             var pending = new List<string>();
             var touched = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -1071,6 +1079,7 @@ namespace Kemas
                 {
                     if (parts.Length != 2 || !Path.IsPathRooted(from) || !Path.IsPathRooted(parts[1])) throw new CleanException("err_undo_record");
                     string to = parts[1];
+                    if (FileOps.RecoveryPathProtected(from) || FileOps.RecoveryPathProtected(to)) throw new CleanException("err_access");
                     bool originalExists = System.IO.File.Exists(from);
                     bool destinationExists = System.IO.File.Exists(to);
                     // The move may not have run, or an earlier retry may already have restored it.
