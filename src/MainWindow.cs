@@ -88,6 +88,9 @@ namespace Kemas
         System.Windows.Forms.NotifyIcon tray;
         Cleaner activeCleaner;
         volatile bool cancelFlag;
+        // Dispatcher-owned lifecycle state: a foreground lease must survive its
+        // worker and completion callback, including attempted explicit window exit.
+        bool maintenanceActive;
 
         public void Build()
         {
@@ -305,6 +308,22 @@ namespace Kemas
                 W.Hide();
                 if (!trayHinted) { trayHinted = true; tray.ShowBalloonTip(3000, "KEMAS", L.T("tray_hint"), System.Windows.Forms.ToolTipIcon.Info); }
                 TrimSoon();
+                return;
+            }
+            if (maintenanceActive)
+            {
+                // Do not even request worker cancellation here. The existing Stop
+                // action owns cancellation; quit can be attempted again after completion.
+                e.Cancel = true;
+                QuitRequested = false;
+                string message = Tx("Maintenance is still running. Wait for it to finish, then exit.",
+                    "Penyelenggaraan masih berjalan. Tunggu sehingga selesai, kemudian keluar.");
+                if (!W.IsVisible && tray != null)
+                {
+                    try { tray.ShowBalloonTip(4000, "KEMAS", message, System.Windows.Forms.ToolTipIcon.Info); }
+                    catch (Exception ex) { global::Kemas.Log.Error("Maintenance exit notification", ex); }
+                }
+                else Toast(message, "E916");
                 return;
             }
             cancelFlag = true;
@@ -895,12 +914,13 @@ namespace Kemas
                 finally
                 {
                     try { lease.Dispose(); }
-                    finally { SetBusy(false); }
+                    finally { maintenanceActive = false; SetBusy(false); }
                 }
             };
 
             try
             {
+                maintenanceActive = true;
                 SetBusy(true);
                 cancelFlag = false;
                 prepare();
