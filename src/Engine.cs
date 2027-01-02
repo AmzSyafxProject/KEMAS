@@ -757,13 +757,19 @@ namespace Kemas
         static readonly HashSet<string> AdminOnly = new HashSet<string> { "wintemp", "prefetch", "delivery", "logs", "winupdate", "dumps", "winsxs", "winold" };
         public static bool StoreLocked(string key) { return AppInfo.IsStore && AdminOnly.Contains(key); }
         public static bool ManualOnly(CleanTarget t) { return IsDeep(t) || t.Key == "recycle" || t.Key == "prefetch" || t.Key == "winupdate"; }
+        internal static string AdminRestartArguments(bool portable)
+        {
+            return "--elevated --winhealth" + (portable ? " --portable" : "");
+        }
         public static bool RelaunchAsAdmin()
         {
+            if (AppInfo.IsStore) return false;
             try
             {
-                var psi = new System.Diagnostics.ProcessStartInfo(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName) { UseShellExecute = true, Verb = "runas", Arguments = "--elevated" };
-                System.Diagnostics.Process.Start(psi);
-                return true;
+                var psi = new System.Diagnostics.ProcessStartInfo(System.Diagnostics.Process.GetCurrentProcess().MainModule.FileName)
+                    { UseShellExecute = true, Verb = "runas", Arguments = AdminRestartArguments(App.Portable) };
+                using (var process = System.Diagnostics.Process.Start(psi))
+                    return process != null;
             }
             catch { return false; }
         }

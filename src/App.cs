@@ -36,6 +36,13 @@ namespace Kemas
             try { if (mutex != null) { mutex.ReleaseMutex(); mutex.Dispose(); mutex = null; } } catch { }
         }
 
+        internal static bool ShouldResumeWinHealth(string[] args)
+        {
+            return !AppInfo.IsStore && args != null &&
+                args.Any(x => string.Equals(x, "--elevated", StringComparison.OrdinalIgnoreCase)) &&
+                args.Any(x => string.Equals(x, "--winhealth", StringComparison.OrdinalIgnoreCase));
+        }
+
         [STAThread]
         public static int Main(string[] args)
         {
@@ -91,6 +98,16 @@ namespace Kemas
 
             if (has("--updated")) { Settings.Current.InstallOffered = true; JustUpdated = true; }
             main.W.ContentRendered += (s, e) => { if (splash != null) splash.Close(); };
+            if (ShouldResumeWinHealth(args))
+            {
+                EventHandler resume = null;
+                resume = (s, e) =>
+                {
+                    main.W.ContentRendered -= resume;
+                    main.ResumeWinHealthAfterElevation();
+                };
+                main.W.ContentRendered += resume;
+            }
 
             var listener = new Thread(() =>
             {

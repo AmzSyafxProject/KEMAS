@@ -3055,6 +3055,37 @@ namespace Kemas
                 CardOf(new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Auto })));
         }
 
+        // Only navigate back to the known Windows Health module after elevation.
+        // The actual system repair still requires a separate user action.
+        internal void ResumeWinHealthAfterElevation()
+        {
+            if (!AppInfo.IsStore) Go("NavWinHealth");
+        }
+
+        void RequestAdminRestart()
+        {
+            RequestAdminRestartCore(SaveNow, Cleaner.RelaunchAsAdmin, App.ReleaseMutex,
+                () => { QuitRequested = true; W.Close(); });
+        }
+
+        void RequestAdminRestartCore(Action save, Func<bool> launch, Action releaseInstance, Action close)
+        {
+            if (AppInfo.IsStore) { ShowStoreAdminInfo(); return; }
+            bool launched = false;
+            Action warn = () => Toast(Tx("Administrator restart did not start. KEMAS is still open.",
+                "Permintaan pentadbir tidak berjaya. KEMAS kekal terbuka."), "E916");
+            // Save on the dispatcher before requesting elevation. While the UAC
+            // decision is pending, the shared operation lease stays held.
+            RunMaintenanceCore(save, () => { launched = launch(); }, () =>
+            {
+                if (!launched) { warn(); return; }
+                releaseInstance();
+            }, err => warn(), () =>
+            {
+                if (launched) close();
+            });
+        }
+
         void ModWinHealth()
         {
             ModBegin("WinHealth", Tx("Windows protection, updates and system file checks. This is not an antivirus.", "Perlindungan Windows, kemas kini dan semakan fail sistem. Ini bukan antivirus."));
@@ -3074,7 +3105,7 @@ namespace Kemas
                 list.Children.Add(CheckRow(Tx("Windows Update", "Windows Update"), (lastFix != null ? Tx("Latest update installed ", "Kemas kini terakhir dipasang ") + lastFix + ". " : "") + (reboot ? Tx("A restart is needed to finish updates.", "Mula semula diperlukan untuk menyiapkan kemas kini.") : Tx("No restart pending.", "Tiada mula semula tertunda.")), !reboot, Tx("Open", "Buka"), () => OpenUri("ms-settings:windowsupdate")));
                 Action sfc = () =>
                 {
-                    if (!IsAdmin()) { Ask(Tx("Administrator needed", "Perlukan pentadbir"), Tx("The system file check (SFC) needs administrator rights. Open KEMAS as administrator, then run it again.", "Semakan fail sistem (SFC) perlukan hak pentadbir. Buka KEMAS sebagai pentadbir, kemudian jalankan semula."), L.T("admin_run_btn"), "E7EF", false, () => { if (Cleaner.RelaunchAsAdmin()) Application.Current.Shutdown(); }); return; }
+                    if (!IsAdmin()) { Ask(Tx("Administrator needed", "Perlukan pentadbir"), Tx("The system file check (SFC) needs administrator rights. Open KEMAS as administrator, then run it again.", "Semakan fail sistem (SFC) perlukan hak pentadbir. Buka KEMAS sebagai pentadbir, kemudian jalankan semula."), L.T("admin_run_btn"), "E7EF", false, RequestAdminRestart); return; }
                     try { Process.Start(new ProcessStartInfo("cmd.exe", "/k sfc /scannow & echo. & echo DISM check: & DISM /Online /Cleanup-Image /CheckHealth") { UseShellExecute = true }); History.Add("clean", ModTitle("WinHealth"), "SFC + DISM"); } catch { }
                 };
                 if (AppInfo.IsStore) list.Children.Add(StoreLockCard(Tx("System files (SFC and DISM)", "Fail sistem (SFC dan DISM)")));
