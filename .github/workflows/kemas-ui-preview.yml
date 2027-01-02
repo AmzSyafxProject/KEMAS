@@ -319,6 +319,74 @@ jobs:
                       Console.WriteLine("PASS S02 update handoff launches and releases instance under lease, closes synchronously after lease release.");
                       overlay.Visibility=previousOverlay;
                     }
+                    // S02 actual confirmed administrator handoff, with no UAC dialog or real process launched.
+                    var adminHandoff=typeof(MainWin).GetMethod("RequestAdminRestartCore",flags,null,
+                      new[]{typeof(Action),typeof(Func<bool>),typeof(Action),typeof(Action)},null);
+                    if(adminHandoff==null) throw new InvalidOperationException("S02 administrator handoff boundary missing.");
+                    var adminArguments=typeof(Cleaner).GetMethod("AdminRestartArguments",System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                    var adminRoute=typeof(App).GetMethod("ShouldResumeWinHealth",System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+                    if(adminArguments==null || adminRoute==null) throw new InvalidOperationException("S02 elevation route contract missing.");
+                    string adminArgs=(string)adminArguments.Invoke(null,new object[]{false});
+                    string adminPortableArgs=(string)adminArguments.Invoke(null,new object[]{true});
+                    if(adminArgs!="--elevated --winhealth" || adminPortableArgs!="--elevated --winhealth --portable" ||
+                       (bool)adminRoute.Invoke(null,new object[]{adminArgs.Split(' ')})==store ||
+                       (bool)adminRoute.Invoke(null,new object[]{new[]{"--winhealth"}}) ||
+                       (bool)adminRoute.Invoke(null,new object[]{new[]{"--elevated","--other"}}))
+                      throw new InvalidOperationException("S02 elevation route or portable restriction incorrect.");
+                    Console.WriteLine("PASS S02 administrator route contract is fixed, portable-aware and Desktop-only.");
+                    var adminEvents=new System.Collections.Generic.List<string>();
+                    int adminSaveGate=-1,adminLaunchGate=-1,adminReleaseGate=-1,adminCloseGate=-1;
+                    bool adminCloseBusy=true;
+                    Action adminSave=()=>{adminEvents.Add("save");adminSaveGate=AutoClean.Run(()=>17);};
+                    Action adminRelease=()=>{adminEvents.Add("release");adminReleaseGate=AutoClean.Run(()=>17);};
+                    Action adminClose=()=>{adminEvents.Add("close");adminCloseBusy=(bool)busyField.GetValue(main);adminCloseGate=AutoClean.Run(()=>17);};
+                    Func<bool> adminLaunch=()=>{adminEvents.Add("launch");adminLaunchGate=AutoClean.Run(()=>17);return true;};
+                    Action<Func<bool>> beginAdmin=launch=>adminHandoff.Invoke(main,new object[]{adminSave,launch,adminRelease,adminClose});
+                    if(store) {
+                      beginAdmin(adminLaunch);
+                      if(adminEvents.Count!=0 || (bool)busyField.GetValue(main) || main.QuitRequested ||
+                        ((Grid)w.FindName("DialogLayer")).Visibility!=Visibility.Visible ||
+                        !object.Equals(((Button)w.FindName("BtnDialogYes")).Content,L.T("store_lock_github")))
+                        throw new InvalidOperationException("S02 Store admin handoff did not provide a non-elevating alternative.");
+                      ((Button)w.FindName("BtnDialogNo")).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                      Console.WriteLine("PASS S02 Store administrator handoff opens installer guidance, never attempts elevation.");
+                    } else {
+                      using(var adminHeld=MaintenanceGate.TryAcquire()) {
+                        if(adminHeld==null) throw new InvalidOperationException("S02 admin fixture lease unavailable.");
+                        beginAdmin(adminLaunch); drain();
+                        if(adminEvents.Count!=0 || (bool)busyField.GetValue(main) || main.QuitRequested || overlay.Visibility!=previousOverlay)
+                          throw new InvalidOperationException("S02 administrator handoff entered under held shared lease.");
+                      }
+                      using(var adminEntered=new System.Threading.ManualResetEventSlim(false))
+                      using(var adminContinue=new System.Threading.ManualResetEventSlim(false)) {
+                        Action adminWorker=()=>{adminEntered.Set();if(!adminContinue.Wait(15000)) throw new TimeoutException("S02 admin fixture");};
+                        if(!startMaintenanceFixture(()=>{},adminWorker,()=>{},ex=>{}) || !adminEntered.Wait(10000))
+                          throw new InvalidOperationException("S02 admin foreground fixture could not start.");
+                        try {
+                          beginAdmin(adminLaunch);
+                          if(adminEvents.Count!=0 || !(bool)busyField.GetValue(main) || main.QuitRequested)
+                            throw new InvalidOperationException("S02 admin handoff interrupted foreground maintenance.");
+                        } finally {adminContinue.Set();drain();}
+                      }
+                      Console.WriteLine("PASS S02 administrator handoff refuses conflicting SID lease and active foreground operation.");
+                      foreach(bool adminThrows in new[]{false,true}) {
+                        adminEvents.Clear();
+                        Func<bool> deniedAdmin=()=>{adminEvents.Add("launch");adminLaunchGate=AutoClean.Run(()=>17);if(adminThrows) throw new IOException("Synthetic UAC rejection");return false;};
+                        beginAdmin(deniedAdmin);drain();
+                        if(!adminEvents.SequenceEqual(new[]{"save","launch"}) || adminSaveGate!=2 || adminLaunchGate!=2 ||
+                          main.QuitRequested || AutoClean.Run(()=>17)!=17 ||
+                          ((TextBlock)w.FindName("ToastText")).Text!=(mode=="dark"?"Permintaan pentadbir tidak berjaya. KEMAS kekal terbuka.":"Administrator restart did not start. KEMAS is still open."))
+                          throw new InvalidOperationException("S02 denied administrator restart released instance, closed app or lost truthful warning.");
+                      }
+                      Console.WriteLine("PASS S02 simulated denied or throwing administrator launch retains instance and releases maintenance lease.");
+                      adminEvents.Clear();
+                      beginAdmin(adminLaunch);drain();
+                      if(!adminEvents.SequenceEqual(new[]{"save","launch","release","close"}) ||
+                        adminSaveGate!=2 || adminLaunchGate!=2 || adminReleaseGate!=2 || adminCloseGate!=17 || adminCloseBusy ||
+                        AutoClean.Run(()=>17)!=17)
+                        throw new InvalidOperationException("S02 administrator handoff order or lease lifetime incorrect.");
+                      Console.WriteLine("PASS S02 administrator handoff saves before launch, releases instance after success, closes after lease release.");
+                    }
                     // S02 organizer/undo: exercise actual confirmed paths only on a dedicated synthetic file.
                     var orgRoot=Path.Combine(Path.GetTempPath(),"kemas-org-ui-"+Guid.NewGuid().ToString("N"));
                     var orgSource=Path.Combine(orgRoot,"fixture.txt");
