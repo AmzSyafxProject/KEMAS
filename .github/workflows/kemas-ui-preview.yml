@@ -42,6 +42,72 @@ jobs:
           using System.Windows.Threading;
           namespace Kemas {
             internal static class PreviewCapture {
+              // Isolated process because a broken close path can terminate its dispatcher.
+              static void CloseLeaseFixture(Application app) {
+                Settings.Current=Settings.Load();
+                Settings.Current.Theme="light";
+                Settings.Current.Language="en";
+                Settings.Current.ReducedMotion=true;
+                Settings.Current.ScanOnStart=false;
+                Settings.Current.AutoUpdate=false;
+                Settings.Current.CloseToTray=false;
+                L.Set("en");
+                app.ShutdownMode=ShutdownMode.OnExplicitShutdown;
+                var main=new MainWin();
+                main.Build();
+                var w=main.W;
+                var flags=System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var boundary=typeof(MainWin).GetMethod("RunMaintenance",flags);
+                var busyField=typeof(MainWin).GetField("busy",flags);
+                var cancelField=typeof(MainWin).GetField("cancelFlag",flags);
+                bool closed=false, lastCancelled=false;
+                int closingEvents=0, completed=0, failed=0, completionGate=-1;
+                w.Closing+=(sender,e)=>{ closingEvents++; lastCancelled=e.Cancel; };
+                w.Closed+=(sender,e)=>closed=true;
+                using(var entered=new System.Threading.ManualResetEventSlim(false))
+                using(var release=new System.Threading.ManualResetEventSlim(false)) {
+                  Action work=()=>{entered.Set(); if(!release.Wait(20000)) throw new TimeoutException("S02 close fixture release");};
+                  Action done=()=>{completed++; completionGate=AutoClean.Run(()=>17);};
+                  Action<Exception> fault=ex=>failed++;
+                  if(!(bool)boundary.Invoke(main,new object[]{new Action(()=>{}),work,done,fault}) || !entered.Wait(10000))
+                    throw new InvalidOperationException("S02 close fixture could not start synthetic maintenance.");
+                  try {
+                    Action verifyRefused=()=>{
+                      if(closed || !lastCancelled || app.Dispatcher.HasShutdownStarted ||
+                          !(bool)busyField.GetValue(main) || (bool)cancelField.GetValue(main) ||
+                          AutoClean.Run(()=>17)!=2 || completed!=0 || failed!=0)
+                        throw new InvalidOperationException("S02 active maintenance close accepted or worker/cancellation/lease state changed.");
+                    };
+                    // Real close request with close-to-tray disabled.
+                    w.Close();
+                    if(closingEvents!=1) throw new InvalidOperationException("S02 actual Closing event not raised.");
+                    verifyRefused();
+                    Console.WriteLine("PASS S02 active maintenance refuses actual non-tray window close without cancelling worker.");
+                    // Real explicit tray-style quit, even if close-to-tray is enabled.
+                    Settings.Current.CloseToTray=true;
+                    main.QuitRequested=true;
+                    w.Close();
+                    if(closingEvents!=2) throw new InvalidOperationException("S02 explicit Closing event not raised.");
+                    verifyRefused();
+                    if(main.QuitRequested) throw new InvalidOperationException("S02 refused explicit quit left stale quit intent.");
+                    Console.WriteLine("PASS S02 active maintenance refuses explicit quit and clears stale quit intent.");
+                  } finally { release.Set(); }
+                  var deadline=DateTime.UtcNow.AddSeconds(15);
+                  while((bool)busyField.GetValue(main) && DateTime.UtcNow<deadline) {
+                    w.Dispatcher.Invoke(DispatcherPriority.Background,new Action(()=>{}));
+                    System.Threading.Thread.Sleep(5);
+                  }
+                  if((bool)busyField.GetValue(main) || completed!=1 || failed!=0 || completionGate!=2 || AutoClean.Run(()=>17)!=17)
+                    throw new InvalidOperationException("S02 refused close lost completion or leaked lease.");
+                  Console.WriteLine("PASS S02 maintenance completion runs under lease and releases after refused close.");
+                }
+                main.QuitRequested=true;
+                w.Close();
+                if(!closed || lastCancelled || closingEvents!=3)
+                  throw new InvalidOperationException("S02 idle explicit close control did not close window.");
+                Console.WriteLine("PASS S02 idle explicit quit closes the window after completed maintenance.");
+              }
+
               [STAThread]
               public static void Main(string[] args) {
                 bool store = args.Length > 0 && args[0] == "--store-preview";
@@ -49,6 +115,7 @@ jobs:
                 if (Cleaner.StoreLocked("wintemp") != store || Cleaner.StoreLocked("usertemp")) throw new InvalidOperationException("Wrong cleanup edition gates.");
                 var app = new Application();
                 try {
+                  if(args.Contains("--close-lease-fixture")) { CloseLeaseFixture(app); Environment.Exit(0); }
                   foreach (var mode in new[] { "light", "dark" }) {
                     Settings.Current = Settings.Load();
                     Settings.Current.Theme = mode;
@@ -714,6 +781,10 @@ jobs:
           if ($LASTEXITCODE) { throw 'Desktop screenshot render failed' }
           & .\PreviewCapture.exe --store-preview
           if ($LASTEXITCODE) { throw 'Store screenshot render failed' }
+          & .\PreviewCapture.exe --close-lease-fixture
+          if ($LASTEXITCODE) { throw 'Desktop maintenance close fixture failed' }
+          & .\PreviewCapture.exe --store-preview --close-lease-fixture
+          if ($LASTEXITCODE) { throw 'Store maintenance close fixture failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: KEMAS-Windows-UI-preview
