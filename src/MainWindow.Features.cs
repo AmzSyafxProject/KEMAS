@@ -1569,11 +1569,21 @@ namespace Kemas
 
         void ApplyUpdate(UpdateInfo info)
         {
-            ShowOverlay(L.T("ov_update"), string.Format(L.T("ov_update_d"), info.Version), new List<Tuple<string, string>>
-                { Tuple.Create("dl", L.T("upd_download")), Tuple.Create("verify", L.T("upd_verify")), Tuple.Create("install", L.T("upd_install")) });
-            BT("BtnStop").IsEnabled = false;
             string exe = null;
-            Run(() =>
+            Action showFailure = () =>
+            {
+                SetOvItem("dl", ItemState.Skipped, L.T("failed"));
+                ShowDone(L.T("update_failed"),
+                    Tx("Check the installed version before retrying.", "Semak versi yang dipasang sebelum mencuba lagi."),
+                    0, true, "", new List<Tuple<string, string>>(),
+                    new List<Tuple<string, bool>> { Tuple.Create(L.T("update_failed_note"), true) }, "error");
+            };
+            RunMaintenance(() =>
+            {
+                ShowOverlay(L.T("ov_update"), string.Format(L.T("ov_update_d"), info.Version), new List<Tuple<string, string>>
+                    { Tuple.Create("dl", L.T("upd_download")), Tuple.Create("verify", L.T("upd_verify")), Tuple.Create("install", L.T("upd_install")) });
+                BT("BtnStop").IsEnabled = false;
+            }, () =>
             {
                 Ui(() => SetOvItem("dl", ItemState.Working, "0%"));
                 exe = Updater.DownloadAndApply(info, p => Ui(() => { OvProgress(p * 90); SetOvItem("dl", ItemState.Working, (p * 100).ToString("0") + "%"); }));
@@ -1581,8 +1591,7 @@ namespace Kemas
             {
                 if (exe == null)
                 {
-                    SetOvItem("dl", ItemState.Skipped, L.T("failed"));
-                    ShowDone(L.T("update_failed"), L.T("update_failed_d"), 0, true, "", new List<Tuple<string, string>>(), new List<Tuple<string, bool>> { Tuple.Create(L.T("update_failed_note"), true) }, "error");
+                    showFailure();
                     return;
                 }
                 SetOvItem("dl", ItemState.Done, L.T("done_word")); SetOvItem("verify", ItemState.Done, L.T("done_word")); SetOvItem("install", ItemState.Done, L.T("done_word"));
@@ -1594,7 +1603,7 @@ namespace Kemas
                     try { Process.Start(new ProcessStartInfo(exe, "--updated") { UseShellExecute = true }); } catch { }
                     QuitRequested = true; W.Close();
                 });
-            });
+            }, err => showFailure());
         }
 
         // ================================================================ install / uninstall
