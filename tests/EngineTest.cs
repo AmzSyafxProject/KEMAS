@@ -48,10 +48,51 @@ class T {
       return proc.ExitCode;
     }
   }
+  // Read-only actual task query plus synthetic delete adapter; never touch existing user tasks.
+  static bool? DisableTaskFixture(string name,Func<string,bool?> query,Func<string,int> delete) {
+    var method=typeof(Tasks).GetMethod("DisableVerified",System.Reflection.BindingFlags.Static |
+      System.Reflection.BindingFlags.NonPublic,null,new[]{typeof(string),typeof(Func<string,bool?>),typeof(Func<string,int>)},null);
+    return method==null ? (bool?)null : (bool)method.Invoke(null,new object[]{name,query,delete});
+  }
+  static bool? TaskPresenceFixture(string name) {
+    var method=typeof(Tasks).GetMethod("ReadTaskPresence",System.Reflection.BindingFlags.Static |
+      System.Reflection.BindingFlags.NonPublic,null,new[]{typeof(string)},null);
+    return method==null ? (bool?)null : (bool?)method.Invoke(null,new object[]{name});
+  }
+  static void SchedulerDisableChecks() {
+    string name="KEMAS-Test-NotRegistered-"+Guid.NewGuid().ToString("N");
+    var calls=new List<string>();
+    Func<string,int> neverDelete=n=>{calls.Add("delete:"+n);return 0;};
+    Check(DisableTaskFixture(name,n=>{calls.Add("query:"+n);return false;},neverDelete)==true &&
+      calls.SequenceEqual(new[]{"query:"+name}),"S02 scheduler disable idempotent verified absence avoids delete");
+    calls.Clear();
+    Check(DisableTaskFixture(name,n=>{calls.Add("query:"+n);return null;},neverDelete)==false &&
+      calls.SequenceEqual(new[]{"query:"+name}),"S02 scheduler disable refuses unknown initial state");
+    calls.Clear();
+    int queries=0;
+    Check(DisableTaskFixture(name,n=>{calls.Add("query:"+n);return ++queries==1;},
+      n=>{calls.Add("delete:"+n);return 0;})==true &&
+      calls.SequenceEqual(new[]{"query:"+name,"delete:"+name,"query:"+name}),"S02 scheduler disable verifies named task absence after delete");
+    calls.Clear();
+    Check(DisableTaskFixture(name,n=>{calls.Add("query:"+n);return true;},n=>{calls.Add("delete:"+n);return 1;})==false &&
+      calls.SequenceEqual(new[]{"query:"+name,"delete:"+name,"query:"+name}),"S02 scheduler disable reports delete failure with task remaining");
+    Check(DisableTaskFixture(name,n=>true,n=>0)==false,"S02 scheduler disable rejects false successful exit while task remains");
+    queries=0;
+    Check(DisableTaskFixture(name,n=>++queries==1?(bool?)true:null,n=>0)==false,
+      "S02 scheduler disable rejects unknown post-delete state");
+    queries=0;
+    Check(DisableTaskFixture(name,n=>++queries==1,n=>1)==true,
+      "S02 scheduler disable accepts verified absence even when delete raced with another removal");
+    Check(DisableTaskFixture(name,n=>throw new IOException("synthetic query failure"),n=>0)==false &&
+      DisableTaskFixture(name,n=>true,n=>throw new IOException("synthetic delete failure"))==false,
+      "S02 scheduler disable fails closed on adapter exceptions");
+    Check(TaskPresenceFixture(name)==false,"S02 Windows Task Scheduler read-only probe recognizes unique missing task");
+  }
   static int Main(string[] args){
     if (args.Length==1 && args[0]=="--scheduled-lease-fixture")
       return RunScheduledFixture(()=>17);
     if (args.Length==2 && args[0]=="--maintenance-probe") return ProbeMaintenanceLease(args[1]);
+    SchedulerDisableChecks();
     // Unique fixture name: no contact with the real app or user data.
     string gateScope="KEMAS-test-"+Guid.NewGuid().ToString("N");
     bool acquired=false, excludesReentry=false, excludesOtherProcess=false;
