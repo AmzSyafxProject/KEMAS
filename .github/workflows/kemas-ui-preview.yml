@@ -189,6 +189,69 @@ jobs:
                     if (prepareCalls!=2 || doneCalls!=1 || failureCalls!=1 || AutoClean.Run(()=>17)!=17)
                       throw new InvalidOperationException("S02 failed foreground operation called success or leaked lease.");
                     Console.WriteLine("PASS S02 foreground exception skips success callback and releases lease.");
+                    // S02 updater entry: an invalid, non-network source can never download or swap an executable.
+                    if(!store) {
+                      var applyUpdateFixture=typeof(MainWin).GetMethod("ApplyUpdate",flags);
+                      var invalidUpdate=new UpdateInfo {Version=new Version(99,0),ExeUrl="not-an-update-url",HashUrl="invalid",SigUrl="invalid"};
+                      var updateStop=(Button)w.FindName("BtnStop");
+                      var updateTitle=(TextBlock)w.FindName("OvTitle");
+                      var initialUpdateTitle=updateTitle.Text;
+                      bool initialUpdateStop=updateStop.IsEnabled;
+                      var initialUpdateStopVisibility=updateStop.Visibility;
+                      var updateFolder=Path.Combine(AppInfo.DataDir,"update");
+                      bool initialUpdateFolder=Directory.Exists(updateFolder);
+                      byte[] initialUpdateHistory=File.Exists(History.FilePath)?File.ReadAllBytes(History.FilePath):null;
+                      byte[] initialUpdateSettings=File.Exists(AppInfo.SettingsFile)?File.ReadAllBytes(AppInfo.SettingsFile):null;
+                      Func<bool> updateFilesUnchanged=()=>Directory.Exists(updateFolder)==initialUpdateFolder &&
+                        File.Exists(History.FilePath)==(initialUpdateHistory!=null) &&
+                        (initialUpdateHistory==null || File.ReadAllBytes(History.FilePath).SequenceEqual(initialUpdateHistory)) &&
+                        File.Exists(AppInfo.SettingsFile)==(initialUpdateSettings!=null) &&
+                        (initialUpdateSettings==null || File.ReadAllBytes(AppInfo.SettingsFile).SequenceEqual(initialUpdateSettings));
+                      var updateIssues=new System.Collections.Generic.List<string>();
+                      Action resetUpdateFixture=()=>{
+                        overlay.Visibility=previousOverlay;
+                        updateTitle.Text=initialUpdateTitle;
+                        updateStop.IsEnabled=initialUpdateStop;
+                        updateStop.Visibility=initialUpdateStopVisibility;
+                        if(!initialUpdateFolder && Directory.Exists(updateFolder) && !Directory.EnumerateFileSystemEntries(updateFolder).Any()) Directory.Delete(updateFolder);
+                      };
+                      try {
+                        using(var updateHeld=MaintenanceGate.TryAcquire()) {
+                          if(updateHeld==null) throw new InvalidOperationException("S02 updater fixture could not acquire shared lease.");
+                          applyUpdateFixture.Invoke(main,new object[]{invalidUpdate});
+                          bool updateEntered=(bool)busyField.GetValue(main) || overlay.Visibility!=previousOverlay ||
+                            updateTitle.Text!=initialUpdateTitle || updateStop.IsEnabled!=initialUpdateStop;
+                          drain();
+                          if(updateEntered || !updateFilesUnchanged() || main.QuitRequested)
+                            updateIssues.Add("S02 updater entered or mutated state under held SID lease.");
+                          else Console.WriteLine("PASS S02 actual updater refuses held SID lease without overlay, folder, settings or history mutation.");
+                        }
+                        resetUpdateFixture();
+                        using(var updateWorkerEntered=new System.Threading.ManualResetEventSlim(false))
+                        using(var updateWorkerRelease=new System.Threading.ManualResetEventSlim(false)) {
+                          Action updateWorker=()=>{updateWorkerEntered.Set(); if(!updateWorkerRelease.Wait(15000)) throw new TimeoutException("S02 update fixture");};
+                          if(!startMaintenanceFixture(()=>{},updateWorker,()=>{},ex=>{}) || !updateWorkerEntered.Wait(10000))
+                            throw new InvalidOperationException("S02 updater foreground fixture did not start.");
+                          try {
+                            applyUpdateFixture.Invoke(main,new object[]{invalidUpdate});
+                            if(!(bool)busyField.GetValue(main) || overlay.Visibility!=previousOverlay ||
+                               updateTitle.Text!=initialUpdateTitle || updateStop.IsEnabled!=initialUpdateStop ||
+                               !updateFilesUnchanged() || main.QuitRequested)
+                              updateIssues.Add("S02 updater mutated another active foreground operation.");
+                            else Console.WriteLine("PASS S02 actual updater protects active foreground operation and Stop state.");
+                          } finally { updateWorkerRelease.Set(); drain(); }
+                        }
+                        resetUpdateFixture();
+                        applyUpdateFixture.Invoke(main,new object[]{invalidUpdate});
+                        drain();
+                        if(((TextBlock)w.FindName("DoneTitle")).Text!=L.T("update_failed") ||
+                           ((Grid)w.FindName("DoneView")).Visibility!=Visibility.Visible ||
+                           main.QuitRequested || AutoClean.Run(()=>17)!=17)
+                          throw new InvalidOperationException("S02 invalid updater input did not show failure and release lease.");
+                        Console.WriteLine("PASS S02 actual invalid updater input reports failure without restart and releases lease.");
+                        if(updateIssues.Count>0) throw new InvalidOperationException(string.Join(" | ",updateIssues));
+                      } finally { resetUpdateFixture(); }
+                    }
                     // S02 organizer/undo: exercise actual confirmed paths only on a dedicated synthetic file.
                     var orgRoot=Path.Combine(Path.GetTempPath(),"kemas-org-ui-"+Guid.NewGuid().ToString("N"));
                     var orgSource=Path.Combine(orgRoot,"fixture.txt");
