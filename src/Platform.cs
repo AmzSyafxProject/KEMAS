@@ -60,16 +60,75 @@ namespace Kemas
             catch (Exception ex) { Log.Error("schtasks " + args, ex); return -1; }
         }
 
+        // Read the exact registered task, not localized schtasks output. A
+        // missing task is distinct from access denied, unavailable service or
+        // any other failed query; only the GetTask call can prove absence.
+        internal static bool? ReadTaskPresence(string name)
+        {
+            object service = null, folder = null, task = null;
+            try
+            {
+                var type = Type.GetTypeFromProgID("Schedule.Service");
+                if (type == null) return null;
+                service = Activator.CreateInstance(type);
+                type.InvokeMember("Connect", BindingFlags.InvokeMethod | BindingFlags.OptionalParamBinding,
+                    null, service, new object[] { Type.Missing, Type.Missing, Type.Missing, Type.Missing });
+                folder = type.InvokeMember("GetFolder", BindingFlags.InvokeMethod, null, service, new object[] { @"\" });
+                if (folder == null) return null;
+                try
+                {
+                    task = folder.GetType().InvokeMember("GetTask", BindingFlags.InvokeMethod, null, folder, new object[] { name });
+                    return task != null ? (bool?)true : null;
+                }
+                catch (Exception ex)
+                {
+                    var cause = ex is TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+                    // HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) for this exact task.
+                    if (cause.HResult == unchecked((int)0x80070002)) return false;
+                    Log.Error("Task Scheduler task query", cause);
+                    return null;
+                }
+            }
+            catch (Exception ex) { Log.Error("Task Scheduler connection", ex); return null; }
+            finally
+            {
+                foreach (var obj in new[] { task, folder, service })
+                    if (obj != null && Marshal.IsComObject(obj))
+                        try { Marshal.FinalReleaseComObject(obj); } catch { }
+            }
+        }
+
+        internal static bool DisableVerified(string name, Func<string, bool?> query, Func<string, int> delete)
+        {
+            try
+            {
+                bool? before = query(name);
+                if (before == false) return true;
+                if (before != true) return false;
+                delete(name);
+                // Even a nonzero delete result may mean another actor removed
+                // the task first. A fresh, definitive absence is the only success.
+                return query(name) == false;
+            }
+            catch (Exception ex) { Log.Error("Task Scheduler disable", ex); return false; }
+        }
+
+        static bool Disable(string name)
+        {
+            return DisableVerified(name, ReadTaskPresence,
+                n => Schtasks("/Delete /F /TN \"" + n + "\""));
+        }
+
         // Runs elevated at logon without a UAC prompt each time (that is why a task is used, not the Run key).
         public static bool SetStartup(bool on)
         {
-            if (!on) { Schtasks("/Delete /F /TN \"" + StartupTask + "\""); return true; }
+            if (!on) return Disable(StartupTask);
             return Schtasks("/Create /F /TN \"" + StartupTask + "\" /TR \"\\\"" + Installer.LaunchPath + "\\\" --tray\" /SC ONLOGON /RL HIGHEST /DELAY 0000:20") == 0;
         }
 
         public static bool SetAutoClean(string mode)
         {
-            if (mode == "off") { Schtasks("/Delete /F /TN \"" + CleanTask + "\""); return true; }
+            if (mode == "off") return Disable(CleanTask);
             string sched = mode == "weekly" ? "/SC WEEKLY /D SUN /ST 12:00" : "/SC DAILY /ST 12:00";
             return Schtasks("/Create /F /TN \"" + CleanTask + "\" /TR \"\\\"" + Installer.LaunchPath + "\\\" --autoclean\" " + sched + " /RL HIGHEST") == 0;
         }
