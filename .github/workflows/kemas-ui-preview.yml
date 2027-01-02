@@ -252,6 +252,73 @@ jobs:
                         if(updateIssues.Count>0) throw new InvalidOperationException(string.Join(" | ",updateIssues));
                       } finally { resetUpdateFixture(); }
                     }
+                    // Exercise the actual update pipeline with only external download/launch/exit effects substituted.
+                    if(!store) {
+                      var handoff=typeof(MainWin).GetMethod("ApplyUpdateCore",flags,null,new[]{
+                        typeof(UpdateInfo),typeof(Func<UpdateInfo,Action<double>,string>),
+                        typeof(Func<string,bool>),typeof(Action),typeof(Action)},null);
+                      if(handoff==null) throw new InvalidOperationException("S02 update handoff boundary missing; successful swap cannot be tested safely.");
+                      var handoffInfo=new UpdateInfo { Version=new Version(99,1) };
+                      string syntheticExe=Path.Combine(Path.GetTempPath(),"kemas-update-fixture-"+Guid.NewGuid().ToString("N")+".exe");
+                      var handoffEvents=new System.Collections.Generic.List<string>();
+                      int handoffWorkerGate=-1, handoffLaunchGate=-1, handoffReleaseGate=-1, handoffCloseGate=-1;
+                      bool launchOnDispatcher=false, releaseOnDispatcher=false, closeOnDispatcher=false, closeBusy=true;
+                      Func<UpdateInfo,Action<double>,string> syntheticDownload=(info,progress)=>{
+                        if(!object.ReferenceEquals(info,handoffInfo)) throw new InvalidOperationException("Unexpected update fixture input.");
+                        handoffEvents.Add("download");
+                        handoffWorkerGate=AutoClean.Run(()=>17);
+                        progress(1);
+                        return syntheticExe;
+                      };
+                      Action releaseInstance=()=>{
+                        handoffEvents.Add("release");
+                        releaseOnDispatcher=w.Dispatcher.CheckAccess();
+                        handoffReleaseGate=AutoClean.Run(()=>17);
+                      };
+                      Action syntheticClose=()=>{
+                        handoffEvents.Add("close");
+                        closeOnDispatcher=w.Dispatcher.CheckAccess();
+                        closeBusy=(bool)busyField.GetValue(main);
+                        handoffCloseGate=AutoClean.Run(()=>17);
+                      };
+                      // A failed launcher (false and thrown exception) must not release the instance or exit.
+                      foreach(bool throwsLaunch in new[]{false,true}) {
+                        handoffEvents.Clear();
+                        Func<string,bool> refusedLaunch=path=>{
+                          if(path!=syntheticExe) throw new InvalidOperationException("Unexpected launch path.");
+                          handoffEvents.Add("launch");
+                          handoffLaunchGate=AutoClean.Run(()=>17);
+                          if(throwsLaunch) throw new IOException("Synthetic launcher error");
+                          return false;
+                        };
+                        handoff.Invoke(main,new object[]{handoffInfo,syntheticDownload,refusedLaunch,releaseInstance,syntheticClose});
+                        drain();
+                        if(!handoffEvents.SequenceEqual(new[]{"download","launch"}) || handoffWorkerGate!=2 || handoffLaunchGate!=2 ||
+                          main.QuitRequested || ((Grid)w.FindName("DoneView")).Visibility!=Visibility.Visible ||
+                          ((TextBlock)w.FindName("DoneTitle")).Text!=(mode=="dark"?"Gagal memulakan semula KEMAS":"KEMAS could not restart") ||
+                          AutoClean.Run(()=>17)!=17 || File.Exists(syntheticExe))
+                          throw new InvalidOperationException("S02 failed update launcher closed/released instance, lost lease, or omitted truthful restart failure.");
+                        overlay.Visibility=previousOverlay;
+                      }
+                      Console.WriteLine("PASS S02 update handoff preserves old instance on false or throwing launch, reports failure, releases maintenance lease.");
+                      handoffEvents.Clear();
+                      Func<string,bool> acceptedLaunch=path=>{
+                        if(path!=syntheticExe) throw new InvalidOperationException("Unexpected launch path.");
+                        handoffEvents.Add("launch");
+                        launchOnDispatcher=w.Dispatcher.CheckAccess();
+                        handoffLaunchGate=AutoClean.Run(()=>17);
+                        return true;
+                      };
+                      handoff.Invoke(main,new object[]{handoffInfo,syntheticDownload,acceptedLaunch,releaseInstance,syntheticClose});
+                      drain();
+                      if(!handoffEvents.SequenceEqual(new[]{"download","launch","release","close"}) ||
+                         handoffWorkerGate!=2 || handoffLaunchGate!=2 || handoffReleaseGate!=2 ||
+                         handoffCloseGate!=17 || !launchOnDispatcher || !releaseOnDispatcher || !closeOnDispatcher ||
+                         closeBusy || AutoClean.Run(()=>17)!=17 || File.Exists(syntheticExe))
+                        throw new InvalidOperationException("S02 update handoff delayed close, wrong launch/release order, or leaked lease.");
+                      Console.WriteLine("PASS S02 update handoff launches and releases instance under lease, closes synchronously after lease release.");
+                      overlay.Visibility=previousOverlay;
+                    }
                     // S02 organizer/undo: exercise actual confirmed paths only on a dedicated synthetic file.
                     var orgRoot=Path.Combine(Path.GetTempPath(),"kemas-org-ui-"+Guid.NewGuid().ToString("N"));
                     var orgSource=Path.Combine(orgRoot,"fixture.txt");
