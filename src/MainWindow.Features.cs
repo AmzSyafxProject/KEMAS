@@ -1569,7 +1569,20 @@ namespace Kemas
 
         void ApplyUpdate(UpdateInfo info)
         {
+            ApplyUpdateCore(info, Updater.DownloadAndApply, path =>
+            {
+                SaveNow();
+                Installer.UpdateRegistryVersion();
+                using (var process = Process.Start(new ProcessStartInfo(path, "--updated") { UseShellExecute = true }))
+                    return process != null;
+            }, App.ReleaseMutex, () => { QuitRequested = true; W.Close(); });
+        }
+
+        void ApplyUpdateCore(UpdateInfo info, Func<UpdateInfo, Action<double>, string> download,
+            Func<string, bool> launch, Action releaseInstance, Action close)
+        {
             string exe = null;
+            bool restartLaunched = false;
             Action showFailure = () =>
             {
                 SetOvItem("dl", ItemState.Skipped, L.T("failed"));
@@ -1578,7 +1591,15 @@ namespace Kemas
                     0, true, "", new List<Tuple<string, string>>(),
                     new List<Tuple<string, bool>> { Tuple.Create(L.T("update_failed_note"), true) }, "error");
             };
-            RunMaintenance(() =>
+            Action showRestartFailure = () =>
+            {
+                ShowDone(Tx("KEMAS could not restart", "Gagal memulakan semula KEMAS"),
+                    Tx("The update was applied. Close and reopen KEMAS manually, then verify its version.",
+                        "Kemas kini telah dipasang. Tutup dan buka semula KEMAS secara manual, kemudian semak versinya."),
+                    0, true, "", new List<Tuple<string, string>>(),
+                    new List<Tuple<string, bool>> { Tuple.Create(Tx("The running app has been kept open.", "Aplikasi yang sedang berjalan dikekalkan terbuka."), true) }, "error");
+            };
+            RunMaintenanceCore(() =>
             {
                 ShowOverlay(L.T("ov_update"), string.Format(L.T("ov_update_d"), info.Version), new List<Tuple<string, string>>
                     { Tuple.Create("dl", L.T("upd_download")), Tuple.Create("verify", L.T("upd_verify")), Tuple.Create("install", L.T("upd_install")) });
@@ -1586,7 +1607,7 @@ namespace Kemas
             }, () =>
             {
                 Ui(() => SetOvItem("dl", ItemState.Working, "0%"));
-                exe = Updater.DownloadAndApply(info, p => Ui(() => { OvProgress(p * 90); SetOvItem("dl", ItemState.Working, (p * 100).ToString("0") + "%"); }));
+                exe = download(info, p => Ui(() => { OvProgress(p * 90); SetOvItem("dl", ItemState.Working, (p * 100).ToString("0") + "%"); }));
             }, () =>
             {
                 if (exe == null)
@@ -1596,14 +1617,24 @@ namespace Kemas
                 }
                 SetOvItem("dl", ItemState.Done, L.T("done_word")); SetOvItem("verify", ItemState.Done, L.T("done_word")); SetOvItem("install", ItemState.Done, L.T("done_word"));
                 OvProgress(100); OvStep(L.T("restarting"));
-                Installer.UpdateRegistryVersion();
-                Delay(900, () =>
+                // The replacement process waits for the existing instance mutex.
+                // A failed launch must leave the running instance and its mutex intact.
+                try
                 {
-                    App.ReleaseMutex();
-                    try { Process.Start(new ProcessStartInfo(exe, "--updated") { UseShellExecute = true }); } catch { }
-                    QuitRequested = true; W.Close();
-                });
-            }, err => showFailure());
+                    if (!launch(exe)) { showRestartFailure(); return; }
+                    releaseInstance();
+                    restartLaunched = true;
+                }
+                catch (Exception ex)
+                {
+                    global::Kemas.Log.Error("Update restart", ex);
+                    showRestartFailure();
+                }
+            }, err => showFailure(), () =>
+            {
+                // Same dispatcher callback, after the shared lease is released.
+                if (restartLaunched) close();
+            });
         }
 
         // ================================================================ install / uninstall

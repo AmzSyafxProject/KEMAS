@@ -889,6 +889,13 @@ namespace Kemas
         /// the worker never releases a thread-affine mutex.
         bool RunMaintenance(Action prepare, Action work, Action done, Action<Exception> failed)
         {
+            return RunMaintenanceCore(prepare, work, done, failed, null);
+        }
+
+        // An intentional exit handoff must run synchronously after completion and
+        // lease release, not via a timer that permits another foreground operation.
+        bool RunMaintenanceCore(Action prepare, Action work, Action done, Action<Exception> failed, Action afterSuccess)
+        {
             W.Dispatcher.VerifyAccess();
             if (busy) { Toast(L.T("please_wait"), "E916"); return false; }
             var lease = MaintenanceGate.TryAcquire();
@@ -897,6 +904,7 @@ namespace Kemas
             // Completion and exception handling both execute on the acquiring UI thread.
             Action<Exception> finish = err =>
             {
+                bool completed = false;
                 try
                 {
                     if (err != null)
@@ -906,7 +914,7 @@ namespace Kemas
                     }
                     else
                     {
-                        try { done(); }
+                        try { done(); completed = true; }
                         catch (Exception ex) { global::Kemas.Log.Error("MaintenanceDone", ex); failed(ex); }
                     }
                 }
@@ -915,6 +923,11 @@ namespace Kemas
                 {
                     try { lease.Dispose(); }
                     finally { maintenanceActive = false; SetBusy(false); }
+                }
+                if (completed && afterSuccess != null)
+                {
+                    try { afterSuccess(); }
+                    catch (Exception ex) { global::Kemas.Log.Error("MaintenanceHandoff", ex); }
                 }
             };
 
